@@ -1,6 +1,6 @@
 // Rechnet die erste Mengenangabe einer Zutatenzeile auf andere Portionen um.
 const B = { '½': .5, '¼': .25, '¾': .75, '⅓': 1 / 3, '⅔': 2 / 3, '⅛': .125 };
-const Z = String.raw`(?:\d+\s+\d\s*\/\s*\d+|\d+\s*\/\s*\d+|\d{1,3}(?:\.\d{3})+|\d+(?:[.,]\d+)?\s*[½¼¾⅓⅔⅛]?|[½¼¾⅓⅔⅛])`;
+export const Z = String.raw`(?:\d+\s+\d\s*\/\s*\d+|\d+\s*\/\s*\d+|\d{1,3}(?:\.\d{3})+|\d+(?:[.,]\d+)?\s*[½¼¾⅓⅔⅛]?|[½¼¾⅓⅔⅛])`;
 const R = new RegExp(`^(\\s*(?:ca\\.?|etwa|circa|je)?\\s*)(${Z})(?:(\\s*(?:-|–|bis)\\s*)(${Z}))?(?![\\d%])`, 'i');
 export function zahl(s) {
   s = s.trim();

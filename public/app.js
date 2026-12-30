@@ -1,8 +1,9 @@
+import { REIHE, buendle, daheim, schluessel, zerlege } from './einkauf.js';
 import { rechne } from './menge.js';
 import { ausDatei, ladeBild, lies, male, standbilder, ton } from './medien.js';
 
 const app = document.getElementById('app');
-let ich = null, kategorien = [], rezepte = [], suche = '', filter = 'Alle', entwurf = null, sperre = null, listeY = 0, plan = [], versatz = 0, herkunft = '';
+let ich = null, kategorien = [], rezepte = [], suche = '', filter = 'Alle', entwurf = null, sperre = null, listeY = 0, plan = [], versatz = 0, herkunft = '', korb = [], haken = new Map(), kuhr;
 
 /* ---------- Helfer ---------- */
 function h(tag, eig = {}, ...kinder) {
@@ -24,6 +25,7 @@ const I = {
   zurueck: '<path d="M15 5l-7 7 7 7"/>', herz: '<path d="M12 20S4 15 4 9.2A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.2C20 15 12 20 12 20z"/>',
   buch: '<path d="M12 6.5C10 5 7 4.5 3.5 5v13.5c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5zM12 6.5V20"/>',
   kalender: '<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4m8-4v4"/>', plus: '<path d="M12 5v14M5 12h14"/>', vor: '<path d="M9 5l7 7-7 7"/>',
+  korb: '<path d="M5 9h14l-1.3 9.2a2 2 0 0 1-2 1.8H8.3a2 2 0 0 1-2-1.8zM8.5 9l2.5-5m4.5 5L13 4"/>', haken: '<path d="m5 12.5 4.5 4.5L19 7.5"/>', lupe: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>', flamme: '<path d="M12 3c.5 3.5 5.5 5.5 5.5 11a5.5 5.5 0 0 1-11 0c0-2 1-3.5 2-4.5.3 1.5 1 2.2 1.8 2.5C10 9 10.5 5.5 12 3z"/>',
   stift: '<path d="M4 20l1-4L16 5l3 3L8 19z"/>', zu: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 const icon = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = I[n]; return s; };
@@ -73,9 +75,11 @@ document.addEventListener('visibilitychange', async () => {
   if (document.hidden || !ich) return;
   if (document.querySelector('.koch')) return wach();
   if (location.hash === '#plan') { if (!document.querySelector('dialog')) planer(); return; }
+  if (location.hash === '#einkauf') return holeKorb();
   try { await laden(); if (!location.hash && !document.querySelector('dialog,.lade')) malListe(); } catch { }
 });
-addEventListener('hashchange', zeige);
+const ruhig = matchMedia('(prefers-reduced-motion:reduce)');
+addEventListener('hashchange', () => { document.startViewTransition && !ruhig.matches ? document.startViewTransition(() => { zeige(); }) : zeige(); });
 addEventListener('beforeunload', e => { if (/^#(neu|bearb)/.test(location.hash) && entwurf) e.preventDefault(); });
 
 function tor(da) {
@@ -100,31 +104,37 @@ function zeige() {
   const w = location.hash;
   if (!w || w === '#' || w === '#plan') herkunft = w === '#plan' ? w : '';
   if (w === '#neu' || w.startsWith('#bearbeiten-')) return formular(w === '#neu' ? null : rezepte.find(r => r.id === w.slice(12)));
+  clearInterval(kuhr); document.body.dataset.ort = w.slice(1).split('-')[0] || 'start';
   if (w === '#plan') return planer();
+  if (w === '#einkauf') return einkauf();
   if (w.startsWith('#r-')) { const r = rezepte.find(x => x.id === w.slice(3)); if (r) return detail(r); }
   uebersicht();
 }
 
 /* ---------- Übersicht ---------- */
-function uebersicht() {
+function hinzu() {
   const feld = h('textarea', {
-    id: 'eingabe', rows: 1, 'aria-label': 'Link oder Rezepttext', placeholder: 'Link oder Rezepttext einfügen',
-    oninput: () => { feld.style.height = '52px'; feld.style.height = Math.min(feld.scrollHeight, 220) + 'px'; },
+    id: 'eingabe', rows: 3, 'aria-label': 'Link oder Rezepttext', placeholder: 'Link oder Rezepttext einfügen',
     onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && /^\s*https?:\S+\s*$/.test(feld.value)) { e.preventDefault(); los(); } },
   });
   const los = () => feld.value.trim() ? einlesen({ eingabe: feld.value }) : feld.focus();
   const datei = h('input', { type: 'file', id: 'dateien', accept: 'image/*,video/*', multiple: true, hidden: true, onchange: () => { if (datei.files.length) einlesen({ dateien: [...datei.files] }); } });
+  const d = dialog(h('h2', {}, 'Neues Rezept'), h('div', { class: 'neu' }, feld, h('button', { class: 'haupt', type: 'button', onclick: los }, 'Übernehmen')), datei,
+    h('div', { class: 'kacheln' }, h('button', { type: 'button', onclick: () => datei.click() }, icon('bild'), 'Screenshot, Video'), h('button', { type: 'button', onclick: () => { d.close(); entwurf = null; gehe('#neu'); } }, icon('stift'), 'Selbst eintippen')));
+}
+async function heuteKarte() {
+  const s = iso(tagPlus(0)), p = (await api(`plan?von=${s}&bis=${s}`))[0], z = document.getElementById('heute'); if (!z) return;
+  const r = p && rezepte.find(x => x.id === p.rezept);
+  z.replaceChildren(h('button', { type: 'button', class: 'heutekarte' + (r?.bild ? ' foto' : ''), onclick: () => p ? r ? gehe('#r-' + r.id) : gehe('#plan') : waehlen(s) },
+    r?.bild && h('img', { src: bildweg(r.bild), alt: '' }), h('span', {}, 'Heute'), h('b', {}, p ? r?.titel || p.text : 'Was gibt’s?')));
+}
+function uebersicht() {
   app.replaceChildren(
-    h('header', { class: 'kopf' }, h('div', { class: 'breit' },
-      h('div', { class: 'oben' }, h('h1', {}, 'Unsere Rezepte'), rund('zahn', 'Einstellungen', einstellungen)),
-      h('div', { class: 'neu' }, feld, datei, h('div', { class: 'reihe' },
-        h('button', { type: 'button', onclick: () => datei.click() }, icon('bild'), 'Screenshot, Video'),
-        h('button', { class: 'haupt', type: 'button', onclick: los }, 'Übernehmen'))),
-      h('p', { class: 'tipp' }, 'Oder ', h('a', { href: '#neu', onclick: () => { entwurf = null; } }, 'selbst eintippen')))),
-    h('main', { class: 'breit' },
-      h('div', { class: 'filter' }, h('input', { id: 'suche', type: 'search', placeholder: 'Name oder Zutat suchen', 'aria-label': 'Rezepte durchsuchen', value: suche, oninput: e => { suche = e.target.value; malListe(); } }), h('div', { class: 'chips', id: 'chips' })),
+    h('header', { class: 'kopf breit' }, h('h1', {}, 'Rezepte'), h('button', { class: 'ich', type: 'button', 'aria-label': 'Einstellungen', title: 'Einstellungen', onclick: einstellungen }, ich[0].toUpperCase())),
+    h('main', { class: 'breit' }, rezepte.length > 0 && h('div', { id: 'heute' }),
+      h('div', { class: 'filter' }, h('div', { class: 'suchfeld' }, icon('lupe'), h('input', { id: 'suche', type: 'search', placeholder: 'Name oder Zutat', 'aria-label': 'Rezepte durchsuchen', value: suche, oninput: e => { suche = e.target.value; malListe(); } })), h('div', { class: 'chips', id: 'chips' })),
       h('div', { id: 'liste' })), leiste(''));
-  malListe(); scrollTo(0, listeY);
+  malListe(); scrollTo(0, listeY); if (rezepte.length) heuteKarte().catch(() => { });
 }
 function malListe() {
   const l = document.getElementById('liste'); if (!l) return;
@@ -137,10 +147,10 @@ function malListe() {
   const treffer = rezepte.filter(r => (filter === 'Alle' || (filter === 'Lieblinge' ? r.favorit : r.kategorie === filter)) && worte.every(w => [r.titel, r.kategorie, r.beschreibung, r.von, ...r.zutaten].join(' ').toLowerCase().includes(w)));
   if (!treffer.length) return l.replaceChildren(h('div', { class: 'leer' }, rezepte.length
     ? h('p', {}, 'Dazu habt ihr noch kein Rezept.')
-    : [h('h2', {}, 'Noch ist das Buch leer'), h('p', {}, 'Füge oben einen Link zu einer Rezeptseite, einem Reel oder einem Video ein. Oder lade einen Screenshot hoch.')]));
+    : [h('h2', {}, 'Noch ist hier nichts'), h('p', { class: 'leise' }, 'Füge einen Link zu einer Rezeptseite, einem Reel oder einem Video ein. Oder lade einen Screenshot hoch.'), h('div', {}, h('button', { class: 'haupt', type: 'button', onclick: hinzu }, 'Erstes Rezept hinzufügen'))]));
   l.replaceChildren(h('div', { class: 'gitter' }, treffer.map(r => h('a', { class: 'karte', href: '#r-' + r.id, onclick: () => { listeY = scrollY; } },
     h('div', { class: 'bild' }, r.bild ? h('img', { src: bildweg(r.bild, true), alt: '', loading: 'lazy' }) : platz(), r.favorit && h('span', { class: 'herz' }, icon('herz'))),
-    h('b', {}, r.titel), h('span', { class: 'leise' }, [dauer(r.zeit), r.kategorie].filter(Boolean).join(', '))))));
+    h('b', {}, r.titel), h('span', { class: 'leise' }, dauer(r.zeit) || r.kategorie)))));
 }
 
 /* ---------- Ein Rezept ---------- */
@@ -160,9 +170,11 @@ function detail(r) {
       h('div', { class: 'leiste' }, rund('zurueck', 'Zurück', () => gehe(herkunft)), h('span', { class: 'luecke' }), herz, rund('stift', 'Bearbeiten', () => gehe('#bearbeiten-' + r.id)))),
     h('div', { class: 'breit' },
       h('div', { class: 'titel' }, h('h1', {}, r.titel), r.beschreibung && h('p', {}, r.beschreibung),
-        h('p', { class: 'leise' }, [dauer(r.zeit), r.kategorie, r.von && `von ${r.von}`].filter(Boolean).join(', '), r.quelle && [', ', h('a', { href: r.quelle, target: '_blank', rel: 'noreferrer' }, domain(r.quelle))]),
-        r.schritte.length > 0 && h('div', {}, h('button', { class: 'haupt breitknopf', type: 'button', onclick: () => kochen(r) }, 'Jetzt kochen')),
-        h('div', { class: 'reihe' }, h('button', { type: 'button', onclick: () => einplanen(r) }, 'Einplanen'), h('button', { type: 'button', onclick: () => ergaenzen({ id: r.id, rezept: r, bild: '', quellen: [] }) }, 'Ergänzen'))),
+        h('p', { class: 'marken' }, [dauer(r.zeit), r.kategorie, r.von && `von ${r.von}`].filter(Boolean).map(x => h('span', {}, x)), r.quelle && h('a', { href: r.quelle, target: '_blank', rel: 'noreferrer' }, domain(r.quelle))),
+        h('div', { class: 'aktionen' }, r.schritte.length > 0 && h('button', { class: 'haupt', type: 'button', onclick: () => kochen(r) }, icon('flamme'), 'Kochen'),
+          h('button', { type: 'button', onclick: () => einplanen(r) }, icon('kalender'), 'Einplanen'),
+          r.zutaten.length > 0 && h('button', { type: 'button', onclick: () => aufListe([{ r, p, an: true }]) }, icon('korb'), 'Einkaufen'),
+          h('button', { type: 'button', onclick: () => ergaenzen({ id: r.id, rezept: r, bild: '', quellen: [] }) }, icon('plus'), 'Ergänzen'))),
       h('div', { class: 'zwei' },
         h('section', {}, h('h2', {}, 'Zutaten'), h('div', { class: 'portion' }, h('button', { type: 'button', 'aria-label': 'Weniger', onclick: () => { if (p > 1) { p--; zahlen(); } } }, '–'), pa, h('button', { type: 'button', 'aria-label': 'Mehr', onclick: () => { if (p < 100) { p++; zahlen(); } } }, '+')), zl),
         h('section', {}, h('h2', {}, 'Zubereitung'), h('ol', { class: 'schritte' }, r.schritte.map(s => h('li', { class: istGruppe(s) ? 'gruppe' : null }, s))), r.notizen && h('div', { class: 'notiz' }, r.notizen))))));
@@ -186,8 +198,8 @@ function kochen(r) {
 /* ---------- Übernehmen ---------- */
 let laeuft = false;
 async function einlesen({ eingabe = '', dateien = [], zusatz = null, basis = null }) {
-  if (laeuft) return; laeuft = true;
-  const stand = h('h2', {}, basis ? 'Rezept wird ergänzt' : 'Rezept wird gelesen'), l = h('div', { class: 'lade', role: 'status' }, icon('topf'), stand, h('p', {}, 'Das dauert ein paar Sekunden.'));
+  if (laeuft) return; laeuft = true; document.querySelectorAll('dialog').forEach(d => d.close());
+  const stand = h('h2', {}, basis ? 'Rezept wird ergänzt' : 'Rezept wird gelesen'), l = h('div', { class: 'lade', role: 'status' }, icon('topf'), stand, h('p', { class: 'leise' }, 'Das dauert ein paar Sekunden.'));
   document.body.append(l);
   let url = zusatz?.url || '';
   try {
@@ -321,8 +333,9 @@ async function zuschneiden(src) {
 }
 
 /* ---------- Wochenplan: sieben Tage, immer ab heute ---------- */
-const leiste = hier => h('nav', { class: 'nav', 'aria-label': 'Bereiche' }, [['', 'buch', 'Rezepte'], ['#plan', 'kalender', 'Wochenplan']].map(([z, i, t]) =>
-  h('button', { type: 'button', 'aria-current': z === hier ? 'page' : null, onclick: () => { if (z !== hier) { versatz = 0; gehe(z); } else scrollTo({ top: 0 }); } }, icon(i), t)));
+const leiste = hier => h('div', { class: 'dock' }, h('nav', { class: 'nav', 'aria-label': 'Bereiche' }, [['', 'buch', 'Rezepte'], ['#plan', 'kalender', 'Woche'], ['#einkauf', 'korb', 'Einkauf']].map(([z, i, t]) =>
+  h('button', { type: 'button', 'aria-current': z === hier ? 'page' : null, onclick: () => { if (z !== hier) { versatz = 0; gehe(z); } else scrollTo({ top: 0, behavior: 'smooth' }); } }, icon(i), t))),
+  h('button', { class: 'plusknopf', type: 'button', 'aria-label': 'Rezept hinzufügen', title: 'Rezept hinzufügen', onclick: hinzu }, icon('plus')));
 const tagPlus = n => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); };
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const wtag = (d, w = 'long') => d.toLocaleDateString('de-DE', { weekday: w });
@@ -338,22 +351,22 @@ async function planer() {
 }
 function malPlan(von, bis, schieb) {
   const y = scrollY;
-  app.replaceChildren(h('header', { class: 'kopf plankopf' }, h('div', { class: 'breit' }, h('div', { class: 'oben' }, h('div', {}, h('h1', {}, versatz ? 'Wochenplan' : 'Das gibt’s'), h('p', {}, `${kurz(von)} bis ${kurz(bis)}`)),
-    h('div', { class: 'reihe eng' }, versatz !== 0 && h('button', { type: 'button', onclick: () => schieb(-versatz) }, 'Heute'), rund('zurueck', '7 Tage früher', () => schieb(-7)), rund('vor', '7 Tage später', () => schieb(7)))))),
+  app.replaceChildren(h('header', { class: 'kopf plankopf breit' }, h('div', {}, h('h1', {}, 'Woche'), h('p', { class: 'leise' }, `${kurz(von)} bis ${kurz(bis)}`)),
+    h('div', { class: 'reihe eng' }, versatz !== 0 && h('button', { type: 'button', onclick: () => schieb(-versatz) }, 'Heute'), rund('zurueck', '7 Tage früher', () => schieb(-7)), rund('vor', '7 Tage später', () => schieb(7)))),
     h('main', { class: 'breit woche' }, [...Array(7)].map((_, i) => {
       const d = tagPlus(versatz + i), s = iso(d), da = plan.filter(p => p.tag === s), heute = s === iso(tagPlus(0));
       const foto = da.map(p => rezepte.find(r => r.id === p.rezept)?.bild).find(Boolean);
-      return h('section', { class: `tag f${d.getDay()}${heute ? ' heute' : ''}${da.length ? '' : ' offen'}` },
+      return h('section', { class: `tag f${d.getDay()}${heute ? ' heute' : ''}${da.length ? '' : ' offen'}${foto ? ' foto' : ''}` },
+        foto && h('img', { src: bildweg(foto, !heute), alt: '' }),
         h('div', { class: 'info' }, h('h2', {}, heute ? 'Heute' : wtag(d)), h('p', { class: 'dat' }, heute ? `${wtag(d)}, ${kurz(d)}` : kurz(d)),
           da.map(p => h('button', { type: 'button', class: 'gericht', onclick: () => eintrag(p) }, rezepte.find(r => r.id === p.rezept)?.titel || p.text)),
           !da.length && h('button', { type: 'button', class: 'gericht', onclick: () => waehlen(s) }, 'Was gibt’s?')),
-        foto && h('img', { src: bildweg(foto, !heute), alt: '' }),
         h('button', { type: 'button', class: 'rund mehr', 'aria-label': `Gericht für ${wtag(d)} hinzufügen`, onclick: () => waehlen(s) }, icon('plus')));
-    })), leiste('#plan'));
+    }), plan.some(p => rezepte.some(r => r.id === p.rezept)) && h('button', { type: 'button', class: 'haupt planeinkauf', onclick: () => ausPlan(plan) }, icon('korb'), 'Zutaten auf die Einkaufsliste')), leiste('#plan'));
   scrollTo(0, y);
 }
 async function plane(tag, was, text = 'Eingeplant') {
-  try { await api('plan', 'POST', { tag, ...was }); toast(text); if (location.hash === '#plan') await planer(); } catch (e) { toast(e.message); }
+  try { await api('plan', 'POST', { tag, ...was }); toast(text); if (location.hash === '#plan') await planer(); else if (document.getElementById('heute')) await heuteKarte(); } catch (e) { toast(e.message); }
 }
 function waehlen(tag) {
   const l = h('div', { class: 'wahlliste' }), feld = h('input', { id: 'was', maxlength: 150, autocomplete: 'off', enterkeyhint: 'done', placeholder: 'Suchen oder eintippen', 'aria-label': 'Gericht suchen oder eintippen' });
@@ -379,6 +392,79 @@ function eintrag(p) {
     r && h('button', { class: 'haupt', type: 'button', onclick: () => { d.close(); gehe('#r-' + r.id); } }, 'Zum Rezept'),
     h('h3', {}, 'Verschieben auf'), tageKnoepfe(s => tu('PUT', { tag: s }), p.tag),
     h('div', { class: 'reihe' }, h('button', { type: 'button', onclick: async () => { if (await tu('DELETE', {})) toast('Entfernt', 'Rückgängig', () => plane(p.tag, r ? { rezept: r.id } : { text: p.text }, 'Wieder da')); } }, 'Entfernen'), h('button', { type: 'button', onclick: () => d.close() }, 'Schließen')));
+}
+
+/* ---------- Einkaufsliste ---------- */
+const lade7 = () => api(`plan?von=${iso(tagPlus(0))}&bis=${iso(tagPlus(6))}`);
+async function ausPlan(p) {
+  try {
+    p ||= await lade7();
+    const g = p.map(x => ({ r: rezepte.find(r => r.id === x.rezept), plan: x.id, an: !x.gekauft, tag: x.tag, da: x.gekauft })).filter(x => x.r?.zutaten.length).map(x => ({ ...x, p: x.r.portionen || 1 }));
+    if (!g.length) return toast('In den nächsten sieben Tagen ist kein Rezept geplant.', 'Zum Plan', () => gehe('#plan'));
+    aufListe(g);
+  } catch (e) { toast(e.message); }
+}
+// Auswahl: welche Gerichte, für wie viele, und was schon zu Hause ist
+function aufListe(gerichte) {
+  const wahl = new Map(), oben = h('div', { class: 'gerichte' }), unten = h('div', { class: 'posten' }), ok = h('button', { class: 'haupt', type: 'button' });
+  const alle = () => gerichte.filter(g => g.an).flatMap(g => g.r.zutaten.filter(z => !istGruppe(z)).map(z => ({ ...zerlege(rechne(z, g.p / (g.r.portionen || 1))), herkunft: g.r.titel })));
+  const an = b => wahl.get(b.k) ?? !daheim(b.name);
+  const mal = () => {
+    oben.replaceChildren(...gerichte.map(g => h('div', { class: 'gerichtzeile' },
+      gerichte.length > 1 ? h('button', { type: 'button', class: 'haken', 'aria-pressed': String(g.an), onclick: () => { g.an = !g.an; mal(); } }, h('i', {}, icon('haken')), h('span', {}, h('b', {}, g.r.titel), h('small', {}, g.da ? 'schon auf der Liste' : tagName(g.tag)))) : h('b', {}, g.r.titel),
+      h('div', { class: 'portion' }, h('button', { type: 'button', 'aria-label': 'Weniger', onclick: () => { if (g.p > 1) { g.p--; mal(); } } }, '–'), h('b', {}, g.r.portionen ? `${g.p} Port.` : `${g.p}-fach`), h('button', { type: 'button', 'aria-label': 'Mehr', onclick: () => { if (g.p < 100) { g.p++; mal(); } } }, '+')))));
+    const b = buendle(alle()), n = b.filter(an).length;
+    unten.replaceChildren(...b.map(x => h('button', { type: 'button', class: 'haken', 'aria-pressed': String(an(x)), onclick: () => { wahl.set(x.k, !an(x)); mal(); } }, h('i', {}, icon('haken')), h('span', {}, x.name), h('em', {}, x.menge))));
+    ok.textContent = n ? `${n} ${n === 1 ? 'Zutat' : 'Zutaten'} auf die Liste` : 'Nichts ausgewählt'; ok.disabled = !n;
+  };
+  ok.onclick = async () => {
+    const drin = new Set(buendle(alle()).filter(an).map(x => x.k)); ok.disabled = true;
+    try {
+      korb = await api('einkauf', 'POST', { posten: alle().filter(p => drin.has(schluessel(p.name))), plan: gerichte.filter(g => g.an && g.plan).map(g => g.plan) });
+      d.close(); toast('Auf der Einkaufsliste', location.hash === '#einkauf' ? '' : 'Ansehen', () => gehe('#einkauf')); malKorb();
+      if (location.hash === '#plan') planer();
+    } catch (e) { toast(e.message); ok.disabled = false; }
+  };
+  const d = dialog(h('h2', {}, 'Was müsst ihr kaufen?'), h('p', { class: 'leise' }, 'Nimm den Haken weg, wenn ihr etwas schon zu Hause habt.'), h('div', { class: 'rolle' }, oben, unten), ok);
+  d.classList.add('hoch'); mal();
+}
+function einkauf() {
+  const feld = h('input', { id: 'posten', maxlength: 120, autocomplete: 'off', enterkeyhint: 'done', placeholder: 'z. B. 2 l Milch', 'aria-label': 'Etwas auf die Liste setzen' });
+  app.replaceChildren(h('header', { class: 'kopf breit' }, h('h1', {}, 'Einkauf'), h('button', { type: 'button', onclick: () => ausPlan() }, 'Aus Wochenplan')),
+    h('main', { class: 'breit korb' }, h('form', { class: 'suchfeld', onsubmit: async e => {
+      e.preventDefault(); const t = feld.value.trim(); if (!t) return; feld.value = ''; feld.focus();
+      try { korb = await api('einkauf', 'POST', { posten: [zerlege(t)] }); malKorb(); } catch (x) { if (!feld.value) feld.value = t; toast(x.message); }
+    } }, icon('plus'), feld), h('div', { id: 'korb' })), leiste('#einkauf'));
+  malKorb(); scrollTo(0, 0); holeKorb(); kuhr = setInterval(() => { if (!document.hidden) holeKorb(); }, 6000);
+}
+// Haken gelten sofort und werden bei schlechtem Netz im Markt nachgereicht
+let sendet = false;
+async function holeKorb() {
+  if (sendet) return; sendet = true;
+  try {
+    while (haken.size) {
+      const wert = [...haken.values()][0], ids = [...haken].filter(([, v]) => v === wert).map(([k]) => k);
+      await api('einkauf', 'PUT', { ids, erledigt: wert }); ids.forEach(i => { if (haken.get(i) === wert) haken.delete(i); });
+    }
+    korb = await api('einkauf'); malKorb();
+  } catch { } finally { sendet = false; }
+}
+let korbBild = '';
+function malKorb() {
+  const z = document.getElementById('korb'); if (!z) return;
+  const b = buendle(korb.map(p => ({ ...p, erledigt: haken.get(p.id) ?? !!p.erledigt }))), neu = JSON.stringify(b);
+  if (neu === korbBild && z.childElementCount) return; korbBild = neu;
+  const offen = b.filter(x => !x.erledigt), fertig = b.filter(x => x.erledigt);
+  const zeile = x => h('li', {}, h('button', { type: 'button', class: 'haken gross', 'aria-pressed': String(x.erledigt), onclick: () => { x.ids.forEach(i => haken.set(i, !x.erledigt)); malKorb(); holeKorb(); } }, h('i', {}, icon('haken')), h('span', {}, h('b', {}, x.name), x.aus.length > 0 && h('small', {}, x.aus.join(', '))), h('em', {}, x.menge)),
+    !x.erledigt && rund('zu', `${x.name} entfernen`, () => weg(x.ids)));
+  if (!b.length) return z.replaceChildren(h('div', { class: 'leer' }, h('h2', {}, 'Alles da'), h('p', { class: 'leise' }, 'Übernimm die Zutaten aus dem Wochenplan oder tippe oben etwas ein. Alle im Haushalt sehen dieselbe Liste.')));
+  z.replaceChildren(...REIHE.map(a => [a, offen.filter(x => x.art === a)]).filter(([, l]) => l.length).map(([a, l]) => h('section', {}, h('h2', {}, a), h('ul', {}, l.map(zeile)))),
+    !offen.length ? h('p', { class: 'fertig' }, 'Alles im Wagen') : '',
+    fertig.length ? h('section', { class: 'erledigt' }, h('div', { class: 'reihe' }, h('h2', {}, 'Erledigt'), h('button', { class: 'text', type: 'button', onclick: () => weg(fertig.flatMap(x => x.ids)) }, 'Entfernen')), h('ul', {}, fertig.map(zeile))) : '');
+}
+async function weg(ids) {
+  const alt = korb.filter(p => ids.includes(p.id)).map(p => ({ ...p, erledigt: haken.get(p.id) ?? !!p.erledigt }));
+  try { korb = await api('einkauf', 'DELETE', { ids }); ids.forEach(i => haken.delete(i)); malKorb(); toast('Entfernt', 'Rückgängig', async () => { try { korb = await api('einkauf', 'POST', { posten: alt }); malKorb(); } catch (e) { toast(e.message); } }); } catch (e) { toast(e.message); }
 }
 
 /* ---------- Einstellungen ---------- */

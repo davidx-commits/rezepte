@@ -15,6 +15,8 @@ const db = env => bereit ||= env.DB.batch([
   'CREATE TABLE IF NOT EXISTS bilder (id TEXT PRIMARY KEY, gross TEXT NOT NULL, klein TEXT NOT NULL, erstellt INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS plan (id TEXT PRIMARY KEY, tag TEXT NOT NULL, rezept TEXT NOT NULL, text TEXT NOT NULL, von TEXT NOT NULL, erstellt INTEGER NOT NULL)',
   'CREATE INDEX IF NOT EXISTS plan_tag ON plan (tag)',
+  'CREATE TABLE IF NOT EXISTS einkauf (id TEXT PRIMARY KEY, name TEXT NOT NULL, menge REAL, einheit TEXT NOT NULL, herkunft TEXT NOT NULL, erledigt INTEGER NOT NULL DEFAULT 0, von TEXT NOT NULL, erstellt INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS plan_gekauft (id TEXT PRIMARY KEY)',
   'CREATE TABLE IF NOT EXISTS versuche (ip TEXT NOT NULL, zeit INTEGER NOT NULL)',
 ].map(s => env.DB.prepare(s))).catch(e => { bereit = null; throw e; });
 const wert = async (env, k) => (await env.DB.prepare('SELECT v FROM einstellungen WHERE k=?').bind(k).first())?.v;
@@ -181,7 +183,7 @@ async function api(req, env, url) {
 
   /* Wochenplan */
   if (pfad === 'plan' && M === 'GET') {
-    const { results } = await env.DB.prepare('SELECT id,tag,rezept,text,von FROM plan WHERE tag>=? AND tag<=? ORDER BY tag, erstellt').bind(datum(url.searchParams.get('von')), datum(url.searchParams.get('bis'))).all();
+    const { results } = await env.DB.prepare('SELECT id,tag,rezept,text,von, id IN (SELECT id FROM plan_gekauft) gekauft FROM plan WHERE tag>=? AND tag<=? ORDER BY tag, erstellt').bind(datum(url.searchParams.get('von')), datum(url.searchParams.get('bis'))).all();
     return json(results);
   }
   if (pfad === 'plan' && M === 'POST') {
@@ -199,6 +201,25 @@ async function api(req, env, url) {
     return json({});
   }
   if (pm && M === 'DELETE') { await env.DB.prepare('DELETE FROM plan WHERE id=?').bind(pm[1]).run(); return json({}); }
+
+  /* Einkaufsliste */
+  if (pfad === 'einkauf') {
+    const ids = b => { const l = (Array.isArray(b.ids) ? b.ids : []).filter(x => /^[\w-]{6,40}$/.test(x)).slice(0, 500); return JSON.stringify(l); };
+    if (M === 'POST') {
+      const b = await body(), jetzt = Date.now();
+      const neu = (Array.isArray(b.posten) ? b.posten : []).slice(0, 300).map((p, i) => ({ id: zufall(9), name: txt(p?.name, 120), menge: p?.menge > 0 && p.menge < 1e6 ? +p.menge : null, einheit: txt(p?.einheit, 12), herkunft: txt(p?.herkunft, 150), erledigt: p?.erledigt ? 1 : 0, zeit: jetzt + i })).filter(p => p.name);
+      if (!neu.length) throw new Fehler('Was soll auf die Liste?');
+      const plan = JSON.stringify((Array.isArray(b.plan) ? b.plan : []).filter(x => /^[\w-]{6,40}$/.test(x)).slice(0, 100));
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO einkauf (id,name,menge,einheit,herkunft,erledigt,von,erstellt) SELECT value->>'id', value->>'name', value->>'menge', value->>'einheit', value->>'herkunft', value->>'erledigt', ?, value->>'zeit' FROM json_each(?)").bind(name, JSON.stringify(neu)),
+        env.DB.prepare('INSERT OR IGNORE INTO plan_gekauft (id) SELECT value FROM json_each(?)').bind(plan),
+      ]);
+    } else if (M === 'PUT') {
+      const b = await body(); await env.DB.prepare('UPDATE einkauf SET erledigt=? WHERE id IN (SELECT value FROM json_each(?))').bind(b.erledigt ? 1 : 0, ids(b)).run();
+    } else if (M === 'DELETE') await env.DB.prepare('DELETE FROM einkauf WHERE id IN (SELECT value FROM json_each(?))').bind(ids(await body())).run();
+    const { results } = await env.DB.prepare('SELECT id,name,menge,einheit,herkunft,erledigt FROM einkauf ORDER BY erstellt').all();
+    return json(results);
+  }
 
   if (pfad === 'einlesen' && M === 'POST') return json(await einlesen(env, await body()));
   if (pfad === 'ton' && M === 'POST') {

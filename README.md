@@ -17,3 +17,6 @@ Jede Änderung im Repo geht danach automatisch online.
 
 ## Code vergessen
 Im Dashboard unter D1 in der Konsole `DELETE FROM einstellungen` ausführen und die Adresse sofort öffnen. Rezepte bleiben erhalten.
+
+## Einkaufsliste
+`public/einkauf.js` zerlegt Zutaten in Menge, Einheit und Name, zählt Gleiches zusammen und sortiert nach Supermarkt-Abteilung. Jede Zutat steht einzeln in der Datenbank, zusammengezählt wird erst in der Anzeige.
