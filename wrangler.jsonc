@@ -1,0 +1,10 @@
+{
+  "name": "rezepte",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-06-01",
+  "assets": { "directory": "./public", "run_worker_first": ["/api/*"] },
+  // Ohne ID: Cloudflare legt die Datenbank beim ersten Deploy selbst an.
+  "d1_databases": [{ "binding": "DB" }],
+  "ai": { "binding": "AI" },
+  "observability": { "enabled": true }
+}

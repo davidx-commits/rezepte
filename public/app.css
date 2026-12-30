@@ -1,0 +1,93 @@
+@font-face{font-family:Gabarito;src:url(gabarito.woff2);font-weight:400 900;font-display:swap}
+@font-face{font-family:Figtree;src:url(figtree.woff2);font-weight:300 900;font-display:swap}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17140c);--ink:light-dark(#1d1a12,#f6f0df);--leise:light-dark(#696253,#b3aa93);--gelb:light-dark(#ffd84d,#2b2410);--karte:light-dark(#fff,#242015);--feld:light-dark(#f4f1e8,#2a2518);--linie:light-dark(#e3ddcc,#3b3523);--rot:light-dark(#c92f17,#ff7f63);--aufrot:light-dark(#fff,#2a0d06)}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Gabarito,Figtree,sans-serif;line-height:1.08;margin:0;font-weight:700;text-wrap:balance}
+h1{font-size:clamp(34px,7vw,50px)}h2{font-size:26px}
+p{margin:0}img{display:block;max-width:100%}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:var(--feld);min-height:46px;padding:0 18px;border-radius:14px;font-weight:600}
+button.haupt,.haupt{background:var(--rot);color:var(--aufrot)}
+button.rand{background:none;box-shadow:inset 0 0 0 1.5px currentColor}
+button.text{background:none;padding:0 8px;text-decoration:underline;text-underline-offset:3px}
+button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--rot);outline-offset:2px}
+input,textarea,select{width:100%;min-height:48px;padding:11px 14px;border:1.5px solid var(--linie);border-radius:14px;background:var(--karte)}
+textarea{resize:vertical;line-height:1.45}
+label{display:grid;gap:6px;font-weight:600}label small,.leise{color:var(--leise);font-weight:400;font-size:15px}
+a{color:inherit}
+.breit{max-width:1180px;margin:0 auto;padding-inline:max(18px,env(safe-area-inset-left)) max(18px,env(safe-area-inset-right))}
+.reihe{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.kopf{background:var(--gelb);padding:calc(22px + env(safe-area-inset-top)) 0 26px}
+.kopf .oben{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}
+.rund{width:46px;padding:0;display:grid;place-items:center;background:color-mix(in srgb,var(--karte) 65%,transparent);flex:none}
+.rund svg{width:23px;height:23px}
+svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.neu{background:var(--karte);border-radius:20px;padding:12px;display:grid;gap:10px;max-width:760px}
+.neu textarea{border:0;background:none;min-height:52px;height:52px;padding:12px 8px;resize:none}
+.neu textarea:focus-visible{outline:none}.neu:focus-within{box-shadow:0 0 0 3px var(--rot)}
+.neu .reihe{justify-content:space-between}.neu button svg{width:21px;height:21px;vertical-align:-5px;margin-right:7px}
+.kopf .tipp{margin-top:12px;font-size:15px}
+.filter{display:grid;gap:12px;padding-block:20px 14px}
+.chips{display:flex;gap:8px;overflow-x:auto;margin-inline:-18px;padding:3px 18px;scrollbar-width:none}
+.chips button{flex:none;min-height:44px;padding:0 15px;font-size:15px}
+.chips [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.gitter{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(160px,45%),1fr));gap:22px 14px;padding-bottom:calc(60px + env(safe-area-inset-bottom))}
+@media(min-width:800px){.gitter{grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:30px 22px}}
+.karte{display:block;text-decoration:none}
+.karte .bild{aspect-ratio:1;border-radius:18px;overflow:hidden;background:var(--gelb);position:relative;margin-bottom:9px}
+.karte img{width:100%;height:100%;object-fit:cover}
+.platz{width:100%;height:100%;display:grid;place-items:center}.platz svg{width:42%;stroke-width:1.4;opacity:.75}
+.karte b{display:block;font:600 18px/1.2 Gabarito,sans-serif;overflow-wrap:anywhere}
+.karte .leise{font-size:14px}
+.herz{position:absolute;right:8px;top:8px;width:32px;height:32px;border-radius:50%;background:var(--rot);color:var(--aufrot);display:grid;place-items:center}
+.herz svg{width:17px;fill:currentColor}
+.leer{padding:34px 0 80px;display:grid;gap:12px;max-width:52ch}
+.detail .bild{background:var(--gelb);position:relative;height:clamp(230px,46vh,480px)}
+.detail .bild>img{width:100%;height:100%;object-fit:cover}
+.leiste{position:absolute;inset:calc(12px + env(safe-area-inset-top)) 14px auto;display:flex;gap:8px}
+.leiste .rund{background:var(--karte)}.leiste .luecke{flex:1}
+.an svg{fill:var(--rot);stroke:var(--rot)}
+.titel{padding-block:24px 20px;display:grid;gap:12px}
+.zwei{display:grid;gap:34px;padding-bottom:calc(60px + env(safe-area-inset-bottom))}
+@media(min-width:800px){.zwei{grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:56px}}
+.portion{display:flex;align-items:center;gap:12px;margin:14px 0 8px}.portion button{width:46px;padding:0;font-size:23px}
+.portion b{min-width:92px;text-align:center}
+ul,ol{list-style:none;margin:0;padding:0}
+.zutaten li{border-bottom:1px solid var(--linie)}
+.zutaten button{background:none;width:100%;text-align:left;font-weight:400;padding:10px 0 10px 34px;position:relative;border-radius:6px}
+.zutaten button::before{content:"";position:absolute;left:1px;top:14px;width:18px;height:18px;border:2px solid var(--leise);border-radius:6px}
+.zutaten [aria-pressed=true]{color:var(--leise);text-decoration:line-through}.zutaten [aria-pressed=true]::before{background:var(--rot);border-color:var(--rot)}
+.gruppe{font:700 18px Gabarito,sans-serif;padding:18px 0 6px}
+.schritte{counter-reset:s;margin-top:14px;display:grid;gap:20px}
+.schritte li:not(.gruppe){counter-increment:s;padding-left:46px;position:relative;overflow-wrap:anywhere}
+.schritte li:not(.gruppe)::before{content:counter(s);position:absolute;left:0;top:-3px;width:32px;height:32px;border-radius:50%;background:var(--gelb);display:grid;place-items:center;font:700 17px Gabarito,sans-serif}
+.notiz{background:var(--feld);border-radius:18px;padding:18px;margin-top:28px;white-space:pre-wrap;overflow-wrap:anywhere}
+.koch{position:fixed;inset:0;background:var(--gelb);z-index:5;display:flex;flex-direction:column;padding:calc(16px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom))}
+.koch .mitte{flex:1;overflow:auto;display:grid;align-content:safe center;max-width:860px;margin:0 auto;width:100%;padding:16px 0}
+.koch .mitte p{font:500 clamp(25px,5.6vw,44px)/1.3 Gabarito,sans-serif;overflow-wrap:anywhere}
+.koch .unten{display:grid;grid-template-columns:1fr 2fr;gap:12px;max-width:860px;width:100%;margin:0 auto}.koch .unten button{min-height:64px;font-size:20px}
+.koch button:not(.haupt){background:var(--karte)}
+.form{display:grid;gap:20px;max-width:760px;padding-block:22px calc(110px + env(safe-area-inset-bottom))}
+.form .drei{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
+.form .vorschau{background:var(--gelb);border-radius:18px;overflow:hidden;height:240px}.vorschau img{width:100%;height:100%;object-fit:cover}
+.auswahl{display:flex;gap:8px;overflow-x:auto;padding:3px}.auswahl button{flex:none;width:72px;height:72px;padding:0;overflow:hidden}.auswahl img{width:100%;height:100%;object-fit:cover}.auswahl [aria-pressed=true]{outline:3px solid var(--rot)}
+.sichern{position:fixed;inset:auto 0 0;background:var(--bg);border-top:1px solid var(--linie);padding:12px 0 calc(12px + env(safe-area-inset-bottom));z-index:3}
+.sichern .haupt{flex:1;max-width:420px}
+.hinweis{background:var(--gelb);border-radius:14px;padding:13px 16px}
+.lade{position:fixed;inset:0;background:var(--gelb);z-index:9;display:grid;place-content:center;justify-items:center;gap:20px;text-align:center;padding:24px}
+.lade svg{width:120px;stroke-width:1.3}.lade .dampf{animation:d 1.8s ease-in-out infinite}@keyframes d{50%{transform:translateY(-1.6px);opacity:.35}}
+dialog{border:0;border-radius:22px;padding:22px;background:var(--bg);color:var(--ink);width:min(560px,calc(100vw - 28px));max-height:90dvh;overflow:auto}
+dialog::backdrop{background:#0009}dialog>div,dialog form{display:grid;gap:16px}
+.schnitt{position:relative;touch-action:none;user-select:none;-webkit-user-select:none;justify-self:center;cursor:crosshair;overflow:hidden}.schnitt img{max-height:58dvh;pointer-events:none}
+.schnitt i{position:absolute;border:3px solid #fff;box-shadow:0 0 0 2000px #000a;pointer-events:none}
+dialog ol.weg{list-style:decimal;padding-left:22px;display:grid;gap:8px}
+.tor{min-height:100dvh;background:var(--gelb);display:grid;place-content:center;padding:24px}.tor form{display:grid;gap:18px;width:min(420px,calc(100vw - 48px))}.tor svg{width:88px;stroke-width:1.4}
+.fehler{color:var(--rot);font-weight:600}.tor .fehler{color:inherit}
+code{background:var(--feld);padding:3px 7px;border-radius:7px;overflow-wrap:anywhere;font-size:15px}
+#toast{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:14px;padding:6px 8px 6px 18px;display:none;align-items:center;gap:8px;z-index:10;width:max-content;max-width:calc(100vw - 32px)}
+#toast.da{display:flex}#toast span{padding:8px 10px 8px 0}#toast button{background:none;color:inherit;text-decoration:underline}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+@media(max-width:480px){.neu .reihe{flex-wrap:nowrap;gap:8px}.neu .reihe button{padding:0 13px;font-size:16px;white-space:nowrap}.form .drei{grid-template-columns:1fr 1fr}.form .drei label:first-child{grid-column:1/-1}.form .reihe button{padding:0 14px;font-size:16px}}

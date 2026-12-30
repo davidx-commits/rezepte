@@ -1,0 +1,318 @@
+import { rechne } from './menge.js';
+import { ausDatei, ladeBild, lies, male, standbilder, ton } from './medien.js';
+
+const app = document.getElementById('app');
+let ich = null, kategorien = [], rezepte = [], suche = '', filter = 'Alle', entwurf = null, sperre = null, listeY = 0;
+
+/* ---------- Helfer ---------- */
+function h(tag, eig = {}, ...kinder) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(eig)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'class') e.className = v;
+    else if (k === 'value') e.value = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kinder.flat().filter(x => x != null && x !== false));
+  return e;
+}
+const I = {
+  topf: '<path d="M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 12h2m16 0h2M3 10h18"/><g class="dampf"><path d="M9 7c-1-1.3 1-2 0-3.5M15 7c-1-1.3 1-2 0-3.5M12 6.5c-1-1.3 1-2 0-3.5"/></g>',
+  bild: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.7"/><path d="m4 18 5.5-5 3.5 3 3-2.5 4.5 4"/>',
+  zahn: '<path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>',
+  zurueck: '<path d="M15 5l-7 7 7 7"/>', herz: '<path d="M12 20S4 15 4 9.2A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.2C20 15 12 20 12 20z"/>',
+  stift: '<path d="M4 20l1-4L16 5l3 3L8 19z"/>', zu: '<path d="M6 6l12 12M18 6L6 18"/>',
+};
+const icon = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = I[n]; return s; };
+const rund = (n, name, onclick, k = '') => h('button', { class: 'rund ' + k, type: 'button', 'aria-label': name, title: name, onclick }, icon(n));
+async function api(pfad, methode = 'GET', daten) {
+  let r;
+  try { r = await fetch('/api/' + pfad, { method: methode, ...(daten !== undefined && { headers: { 'content-type': 'application/json' }, body: typeof daten === 'string' ? daten : JSON.stringify(daten) }) }); }
+  catch { throw new Error('Keine Verbindung. Bist du online?'); }
+  const o = await r.json().catch(() => ({}));
+  if (!r.ok) { if (o.code === 'anmelden') { ich = null; zeige(); } throw Object.assign(new Error(o.fehler || 'Das hat nicht geklappt.'), { code: o.code }); }
+  return o;
+}
+let tuhr;
+function toast(text, knopf, tun) {
+  const t = document.getElementById('toast'); clearTimeout(tuhr);
+  t.replaceChildren(h('span', {}, text), knopf ? h('button', { onclick: () => { t.className = ''; tun(); } }, knopf) : '');
+  t.className = 'da'; tuhr = setTimeout(() => t.className = '', knopf ? 8000 : 2200);
+}
+const dauer = m => m ? m < 60 ? `${m} Min.` : `${Math.floor(m / 60)} Std.${m % 60 ? ` ${m % 60} Min.` : ''}` : '';
+const domain = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const istGruppe = z => /:$/.test(z) && z.length < 60;
+const bildweg = (id, klein) => `/api/bilder/${id}${klein ? '?klein' : ''}`;
+const platz = () => h('div', { class: 'platz' }, icon('topf'));
+const gehe = x => { if (location.hash === x) zeige(); else location.hash = x; };
+function dialog(...inhalt) {
+  const d = h('dialog', { onclose: () => d.remove() }, h('div', {}, ...inhalt)); document.body.append(d); d.showModal(); return d;
+}
+
+/* ---------- Start ---------- */
+const teil = (() => { // Geteilter Link: Android (?url/text) oder iPhone-Kurzbefehl (/?url=…, auch unkodiert)
+  const roh = location.search; if (!roh) return '';
+  history.replaceState(null, '', '/' + location.hash);
+  const p = new URLSearchParams(roh), einfach = /[?&]url=(https?:\/\/.*)$/.exec(roh);
+  return einfach ? einfach[1] : [p.get('url'), p.get('text'), p.get('title')].filter(Boolean).join('\n');
+})();
+let geteilt = teil;
+async function start() {
+  try {
+    const s = await api('start'); kategorien = s.kategorien; ich = s.name;
+    if (!ich) return tor(s.eingerichtet);
+    await laden(); zeige();
+    if (geteilt) { const g = geteilt; geteilt = ''; einlesen({ eingabe: g }); }
+  } catch (e) { app.replaceChildren(h('div', { class: 'tor' }, h('form', {}, h('h1', {}, 'Gerade nicht erreichbar'), h('p', {}, e.message), h('button', { class: 'haupt', type: 'button', onclick: start }, 'Noch einmal versuchen')))); }
+}
+const laden = async () => { rezepte = await api('rezepte'); };
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !ich) return;
+  if (document.querySelector('.koch')) return wach();
+  try { await laden(); if (!location.hash && !document.querySelector('dialog,.lade')) malListe(); } catch { }
+});
+addEventListener('hashchange', zeige);
+addEventListener('beforeunload', e => { if (location.hash === '#neu' && entwurf) e.preventDefault(); });
+
+function tor(da) {
+  const f = h('p', { class: 'fehler', role: 'alert' });
+  const name = h('input', { id: 'name', required: true, maxlength: 30, autocomplete: 'given-name' });
+  const code = h('input', { id: 'code', type: 'password', required: true, minlength: da ? null : 8, autocomplete: da ? 'current-password' : 'new-password' });
+  app.replaceChildren(h('div', { class: 'tor' }, h('form', {
+    onsubmit: async e => {
+      e.preventDefault(); const b = e.submitter; b.disabled = true; f.textContent = '';
+      try { await api(da ? 'anmelden' : 'einrichten', 'POST', { name: name.value, code: code.value }); await start(); }
+      catch (x) { f.textContent = x.message; b.disabled = false; }
+    },
+  }, icon('topf'), h('h1', {}, 'Unsere Rezepte'),
+    h('p', {}, da ? 'Mit dem Haushaltscode kommst du hinein.' : 'Leg einen Code für euren Haushalt fest. Alle melden sich damit und mit ihrem Namen an.'),
+    h('label', {}, 'Dein Name', name), h('label', {}, 'Haushaltscode', code, da ? null : h('small', {}, 'Mindestens 8 Zeichen')), f,
+    h('button', { class: 'haupt' }, da ? 'Anmelden' : 'Rezeptbuch anlegen'))));
+}
+
+function zeige() {
+  document.querySelectorAll('dialog').forEach(d => d.close()); sperre?.release?.().catch(() => { }); sperre = null;
+  if (!ich) return start();
+  const w = location.hash;
+  if (w === '#neu' || w.startsWith('#bearbeiten-')) return formular(w === '#neu' ? null : rezepte.find(r => r.id === w.slice(12)));
+  if (w.startsWith('#r-')) { const r = rezepte.find(x => x.id === w.slice(3)); if (r) return detail(r); }
+  uebersicht();
+}
+
+/* ---------- Übersicht ---------- */
+function uebersicht() {
+  const feld = h('textarea', {
+    id: 'eingabe', rows: 1, 'aria-label': 'Link oder Rezepttext', placeholder: 'Link oder Rezepttext einfügen',
+    oninput: () => { feld.style.height = '52px'; feld.style.height = Math.min(feld.scrollHeight, 220) + 'px'; },
+    onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && /^\s*https?:\S+\s*$/.test(feld.value)) { e.preventDefault(); los(); } },
+  });
+  const los = () => feld.value.trim() ? einlesen({ eingabe: feld.value }) : feld.focus();
+  const datei = h('input', { type: 'file', id: 'dateien', accept: 'image/*,video/*', multiple: true, hidden: true, onchange: () => { if (datei.files.length) einlesen({ dateien: [...datei.files] }); } });
+  app.replaceChildren(
+    h('header', { class: 'kopf' }, h('div', { class: 'breit' },
+      h('div', { class: 'oben' }, h('h1', {}, 'Unsere Rezepte'), rund('zahn', 'Einstellungen', einstellungen)),
+      h('div', { class: 'neu' }, feld, datei, h('div', { class: 'reihe' },
+        h('button', { type: 'button', onclick: () => datei.click() }, icon('bild'), 'Screenshot, Video'),
+        h('button', { class: 'haupt', type: 'button', onclick: los }, 'Übernehmen'))),
+      h('p', { class: 'tipp' }, 'Oder ', h('a', { href: '#neu', onclick: () => { entwurf = null; } }, 'selbst eintippen')))),
+    h('main', { class: 'breit' },
+      h('div', { class: 'filter' }, h('input', { id: 'suche', type: 'search', placeholder: 'Name oder Zutat suchen', 'aria-label': 'Rezepte durchsuchen', value: suche, oninput: e => { suche = e.target.value; malListe(); } }), h('div', { class: 'chips', id: 'chips' })),
+      h('div', { id: 'liste' })));
+  malListe(); scrollTo(0, listeY);
+}
+function malListe() {
+  const l = document.getElementById('liste'); if (!l) return;
+  const arten = ['Alle', ...(rezepte.some(r => r.favorit) ? ['Lieblinge'] : []), ...kategorien.filter(k => rezepte.some(r => r.kategorie === k))];
+  if (!arten.includes(filter)) filter = 'Alle';
+  document.querySelector('.filter').hidden = !rezepte.length;
+  document.querySelector('.filter').style.display = rezepte.length ? '' : 'none';
+  document.getElementById('chips').replaceChildren(...arten.map(a => h('button', { type: 'button', 'aria-pressed': String(a === filter), onclick: () => { filter = a; malListe(); } }, a)));
+  const worte = suche.toLowerCase().split(/\s+/).filter(Boolean);
+  const treffer = rezepte.filter(r => (filter === 'Alle' || (filter === 'Lieblinge' ? r.favorit : r.kategorie === filter)) && worte.every(w => [r.titel, r.kategorie, r.beschreibung, r.von, ...r.zutaten].join(' ').toLowerCase().includes(w)));
+  if (!treffer.length) return l.replaceChildren(h('div', { class: 'leer' }, rezepte.length
+    ? h('p', {}, 'Dazu habt ihr noch kein Rezept.')
+    : [h('h2', {}, 'Noch ist das Buch leer'), h('p', {}, 'Füge oben einen Link zu einer Rezeptseite, einem Reel oder einem Video ein. Oder lade einen Screenshot hoch.')]));
+  l.replaceChildren(h('div', { class: 'gitter' }, treffer.map(r => h('a', { class: 'karte', href: '#r-' + r.id, onclick: () => { listeY = scrollY; } },
+    h('div', { class: 'bild' }, r.bild ? h('img', { src: bildweg(r.bild, true), alt: '', loading: 'lazy' }) : platz(), r.favorit && h('span', { class: 'herz' }, icon('herz'))),
+    h('b', {}, r.titel), h('span', { class: 'leise' }, [dauer(r.zeit), r.kategorie].filter(Boolean).join(', '))))));
+}
+
+/* ---------- Ein Rezept ---------- */
+function detail(r) {
+  let p = r.portionen || 1; const ab = new Set();
+  const zl = h('ul', { class: 'zutaten' }), pa = h('b'), zahlen = () => {
+    pa.textContent = r.portionen ? `${p} ${p === 1 ? 'Portion' : 'Portionen'}` : `${p}-fach`;
+    zl.replaceChildren(...r.zutaten.map((z, i) => istGruppe(z) ? h('li', { class: 'gruppe' }, z) : h('li', {}, h('button', { type: 'button', 'aria-pressed': String(ab.has(i)), onclick: e => { ab.has(i) ? ab.delete(i) : ab.add(i); e.currentTarget.setAttribute('aria-pressed', String(ab.has(i))); } }, rechne(z, p / (r.portionen || 1))))));
+  };
+  const herz = rund('herz', 'Liebling', async () => {
+    try { Object.assign(r, await api(`rezepte/${r.id}/favorit`, 'POST', { favorit: !r.favorit })); herz.classList.toggle('an', r.favorit); herz.setAttribute('aria-pressed', String(r.favorit)); } catch (e) { toast(e.message); }
+  }, r.favorit ? 'an' : '');
+  herz.setAttribute('aria-pressed', String(!!r.favorit));
+  zahlen();
+  app.replaceChildren(h('main', { class: 'detail' },
+    h('div', { class: 'bild' }, r.bild ? h('img', { src: bildweg(r.bild), alt: r.titel }) : platz(),
+      h('div', { class: 'leiste' }, rund('zurueck', 'Zur Übersicht', () => gehe('')), h('span', { class: 'luecke' }), herz, rund('stift', 'Bearbeiten', () => gehe('#bearbeiten-' + r.id)))),
+    h('div', { class: 'breit' },
+      h('div', { class: 'titel' }, h('h1', {}, r.titel), r.beschreibung && h('p', {}, r.beschreibung),
+        h('p', { class: 'leise' }, [dauer(r.zeit), r.kategorie, r.von && `von ${r.von}`].filter(Boolean).join(', '), r.quelle && [', ', h('a', { href: r.quelle, target: '_blank', rel: 'noreferrer' }, domain(r.quelle))]),
+        r.schritte.length > 0 && h('div', {}, h('button', { class: 'haupt', type: 'button', onclick: () => kochen(r) }, 'Jetzt kochen'))),
+      h('div', { class: 'zwei' },
+        h('section', {}, h('h2', {}, 'Zutaten'), h('div', { class: 'portion' }, h('button', { type: 'button', 'aria-label': 'Weniger', onclick: () => { if (p > 1) { p--; zahlen(); } } }, '–'), pa, h('button', { type: 'button', 'aria-label': 'Mehr', onclick: () => { if (p < 100) { p++; zahlen(); } } }, '+')), zl),
+        h('section', {}, h('h2', {}, 'Zubereitung'), h('ol', { class: 'schritte' }, r.schritte.map(s => h('li', { class: istGruppe(s) ? 'gruppe' : null }, s))), r.notizen && h('div', { class: 'notiz' }, r.notizen))))));
+  scrollTo(0, 0);
+}
+async function wach() { try { sperre = await navigator.wakeLock?.request('screen'); } catch { } }
+function kochen(r) {
+  const s = []; let g = '';
+  for (const x of r.schritte) istGruppe(x) ? g = x.slice(0, -1) : s.push([g, x]);
+  let i = 0; const text = h('p'), stand = h('span'), zur = h('button', { type: 'button', onclick: () => geh(-1) }, 'Zurück'), vor = h('button', { class: 'haupt', type: 'button', onclick: () => geh(1) });
+  const taste = e => { if (e.key === 'ArrowRight') geh(1); if (e.key === 'ArrowLeft') geh(-1); if (e.key === 'Escape') zu(); };
+  const zu = () => { k.remove(); removeEventListener('keydown', taste); removeEventListener('hashchange', zu); document.body.style.overflow = ''; sperre?.release?.().catch(() => { }); sperre = null; };
+  const geh = d => {
+    if (d > 0 && i === s.length - 1) { zu(); return toast('Guten Appetit!'); }
+    i = Math.max(0, i + d); text.textContent = s[i][1]; stand.textContent = `Schritt ${i + 1} von ${s.length}${s[i][0] ? `, ${s[i][0]}` : ''}`; zur.disabled = !i; vor.textContent = i === s.length - 1 ? 'Fertig' : 'Weiter';
+  };
+  const k = h('div', { class: 'koch' }, h('div', { class: 'reihe', style: 'justify-content:space-between;flex-wrap:nowrap' }, stand, rund('zu', 'Kochansicht schließen', zu)), h('div', { class: 'mitte' }, text), h('div', { class: 'unten' }, zur, vor));
+  if (!s.length) return; geh(0); document.body.append(k); document.body.style.overflow = 'hidden'; addEventListener('keydown', taste); addEventListener('hashchange', zu); wach(); vor.focus();
+}
+
+/* ---------- Übernehmen ---------- */
+let laeuft = false;
+async function einlesen({ eingabe = '', dateien = [], zusatz = null }) {
+  if (laeuft) return; laeuft = true;
+  const stand = h('h2', {}, 'Rezept wird gelesen'), l = h('div', { class: 'lade', role: 'status' }, icon('topf'), stand, h('p', {}, 'Das dauert ein paar Sekunden.'));
+  document.body.append(l);
+  let url = zusatz?.url || '';
+  try {
+    let text = eingabe.trim(); const bilder = [];
+    if (text) {
+      url = /https?:\/\/[^\s<>"]+/.exec(text)?.[0].replace(/[).,;]+$/, '') || '';
+      text = text.replace(/https?:\/\/[^\s<>"]+/g, '').trim(); if (url && text.length < 200) text = '';
+      if (!url && text.length < 30) throw new Error('Das ist weder ein Link noch ein Rezepttext.');
+    }
+    for (const f of dateien) {
+      if (f.type.startsWith('video/')) {
+        stand.textContent = 'Video wird angeschaut'; bilder.push(...await standbilder(f, dateien.length > 1 ? 6 : 9));
+        stand.textContent = 'Ton wird abgehört';
+        const t = (await Promise.all((await ton(f)).map(s => api('ton', 'POST', s).then(o => o.text, () => '')))).join(' ').trim();
+        if (t) text += `\n\nABSCHRIFT DES TONS:\n${t}`;
+        stand.textContent = 'Rezept wird aufgeschrieben';
+      } else bilder.push(await ausDatei(f));
+    }
+    if (bilder.length > 10) bilder.length = 10;
+    const a = await api('einlesen', 'POST', { url, text, bilder });
+    const bekannt = a.rezept.quelle && rezepte.find(r => r.quelle === a.rezept.quelle);
+    entwurf = { rezept: a.rezept, hinweis: [bekannt && `Diesen Link habt ihr schon als „${bekannt.titel}“ gespeichert.`, a.hinweis].filter(Boolean).join(' '), quellen: bilder, bild: '' };
+    if (a.bildUrl) try {
+      const r = await fetch('/api/fremdbild?u=' + encodeURIComponent(a.bildUrl)); if (!r.ok) throw 0;
+      const o = URL.createObjectURL(await r.blob()); try { entwurf.bild = male(await ladeBild(o), 1600, .85); } finally { URL.revokeObjectURL(o); }
+      entwurf.quellen = [entwurf.bild, ...bilder];
+    } catch { if (!bilder.length) entwurf.hinweis += ' Das Bild ließ sich nicht laden, du kannst eins hinzufügen.'; }
+    if (!entwurf.bild && a.bildWahl) {
+      const b = bilder[(a.bildWahl.nr | 0) - 1], x = a.bildWahl.box_2d;
+      if (b) { const i = await ladeBild(b), W = i.width, H = i.height, k = Array.isArray(x) && x.length === 4 && x.every(n => n >= 0 && n <= 1000) && x[2] - x[0] > 80 && x[3] - x[1] > 80; entwurf.bild = male(i, 1600, .85, k ? { x: x[1] * W / 1000, y: x[0] * H / 1000, w: (x[3] - x[1]) * W / 1000, h: (x[2] - x[0]) * H / 1000 } : null); }
+    }
+    gehe('#neu');
+  } catch (e) { if (ich) hilfe(e, url); } finally { l.remove(); laeuft = false; }
+}
+function hilfe(e, url) {
+  const video = ['instagram', 'video'].includes(e.code), sperr = e.code === 'gesperrt';
+  if (!video && !sperr) return toast(e.message);
+  const datei = h('input', { type: 'file', accept: 'image/*,video/*', multiple: true, hidden: true, onchange: () => { if (datei.files.length) { d.close(); einlesen({ dateien: [...datei.files], zusatz: { url } }); } } });
+  const d = dialog(h('h2', {}, e.message), h('p', {}, video
+    ? 'So klappt es trotzdem: Mach einen Screenshot der Beschreibung oder nimm das Video mit Ton als Bildschirmaufnahme auf. Das Rezept wird dann daraus gelesen, der Link bleibt dabei.'
+    : 'Mach einen Screenshot vom Rezept oder kopiere den Text ins Eingabefeld. Der Link bleibt beim Screenshot dabei.'), datei,
+    h('div', { class: 'reihe' }, h('button', { class: 'haupt', type: 'button', onclick: () => datei.click() }, 'Screenshot oder Video wählen'), h('button', { type: 'button', onclick: () => d.close() }, 'Abbrechen')));
+}
+// Screenshots direkt einfügen oder hineinziehen
+const annehmen = dt => { const f = [...(dt?.files || [])].filter(x => /^(image|video)\//.test(x.type)); if (!f.length || !ich || location.hash) return false; einlesen({ dateien: f }); return true; };
+addEventListener('paste', e => { if (annehmen(e.clipboardData)) e.preventDefault(); });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); annehmen(e.dataTransfer); });
+
+/* ---------- Formular ---------- */
+function formular(alt) {
+  if (location.hash !== '#neu' && !alt) return gehe('');
+  if (!alt) entwurf ||= { rezept: { titel: '', beschreibung: '', kategorie: 'Hauptgericht', zutaten: [], schritte: [], notizen: '', quelle: '' }, hinweis: '', quellen: [], bild: '' };
+  const e = alt ? { rezept: alt, hinweis: '', quellen: [], bild: '' } : entwurf, r = e.rezept;
+  let bild = e.bild, alteId = alt?.bild || '';
+  const F = (id, el) => (el.id = id, el), hoch = t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 4 + 'px'; };
+  const titel = F('f-titel', h('input', { value: r.titel, maxlength: 150, required: true })), besch = F('f-besch', h('input', { value: r.beschreibung, maxlength: 400 })),
+    kat = F('f-kat', h('select', {}, kategorien.map(k => h('option', {}, k)))), port = F('f-port', h('input', { type: 'number', inputmode: 'numeric', min: 1, max: 100, value: r.portionen ?? '' })), zeit = F('f-zeit', h('input', { type: 'number', inputmode: 'numeric', min: 1, max: 20000, value: r.zeit ?? '' })),
+    zut = F('f-zut', h('textarea', { rows: 6, value: r.zutaten.join('\n'), oninput: x => hoch(x.target) })), sch = F('f-sch', h('textarea', { rows: 8, value: r.schritte.join('\n\n'), oninput: x => hoch(x.target) })),
+    not = F('f-not', h('textarea', { rows: 3, value: r.notizen })), que = F('f-que', h('input', { type: 'url', value: r.quelle }));
+  kat.value = r.kategorie;
+  const vor = h('div', { class: 'vorschau' }), wahl = h('div', { class: 'auswahl' }), knoepfe = h('div', { class: 'reihe' });
+  const datei = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { try { const b = await ausDatei(datei.files[0]); e.quellen.push(b); bild = b; malBild(); } catch (x) { toast(x.message); } } });
+  const malBild = () => {
+    if (!alt) e.bild = bild;
+    vor.replaceChildren(bild || alteId ? h('img', { src: bild || bildweg(alteId), alt: 'Vorschau' }) : platz());
+    wahl.hidden = e.quellen.length < 2; wahl.style.display = wahl.hidden ? 'none' : '';
+    wahl.replaceChildren(...e.quellen.map((q, i) => h('button', { type: 'button', 'aria-label': `Bild ${i + 1} nehmen`, 'aria-pressed': String(q === bild), onclick: () => { bild = q; malBild(); } }, h('img', { src: q, alt: '' }))));
+    knoepfe.replaceChildren(...[h('button', { type: 'button', onclick: () => datei.click() }, bild || alteId ? 'Anderes Bild' : 'Bild hinzufügen'),
+      (bild || alteId) && h('button', { type: 'button', onclick: async () => { try { const n = await zuschneiden(bild || bildweg(alteId)); if (n) { bild = n; malBild(); } } catch (x) { toast(x.message); } } }, 'Zuschneiden'),
+      (bild || alteId) && h('button', { type: 'button', onclick: () => { bild = ''; alteId = ''; malBild(); } }, 'Entfernen')].filter(Boolean));
+  };
+  malBild();
+  const lesen = () => ({ ...r, titel: titel.value, beschreibung: besch.value, kategorie: kat.value, portionen: +port.value || null, zeit: +zeit.value || null, zutaten: zut.value.split('\n').map(s => s.trim()).filter(Boolean), schritte: sch.value.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean), notizen: not.value, quelle: que.value.trim() });
+  const f = h('form', {
+    class: 'breit form', id: 'form', oninput: () => { if (!alt) e.rezept = lesen(); },
+    onsubmit: async x => {
+      x.preventDefault(); const b = document.querySelector('.sichern .haupt'); b.disabled = true; b.textContent = 'Wird gespeichert';
+      try {
+        let id = alteId;
+        if (bild) { const i = await ladeBild(bild); id = (await api('bilder', 'POST', { gross: male(i, 1400, .8), klein: male(i, 520, .76) })).id; }
+        const neu = await api(alt ? 'rezepte/' + alt.id : 'rezepte', alt ? 'PUT' : 'POST', { ...lesen(), bild: id });
+        rezepte = alt ? rezepte.map(y => y.id === neu.id ? neu : y) : [neu, ...rezepte];
+        entwurf = null; listeY = alt ? listeY : 0; location.replace('#r-' + neu.id); toast('Gespeichert');
+      } catch (y) { toast(y.message); b.disabled = false; b.textContent = 'Speichern'; }
+    },
+  }, h('h1', {}, alt ? 'Rezept bearbeiten' : r.titel ? 'Passt alles?' : 'Neues Rezept'), e.hinweis && h('p', { class: 'hinweis' }, e.hinweis),
+    vor, wahl, knoepfe, datei,
+    h('label', {}, 'Name', titel), h('label', {}, 'Kurz beschrieben', besch),
+    h('div', { class: 'drei' }, h('label', {}, 'Kategorie', kat), h('label', {}, 'Portionen', port), h('label', {}, 'Minuten', zeit)),
+    h('label', {}, 'Zutaten', h('small', {}, 'Eine pro Zeile. Überschriften enden mit Doppelpunkt, z. B. „Für die Soße:“'), zut),
+    h('label', {}, 'Zubereitung', h('small', {}, 'Leerzeile zwischen den Schritten'), sch),
+    h('label', {}, 'Notizen', not), h('label', {}, 'Link zum Original', que),
+    alt && h('div', {}, h('button', { class: 'text fehler', type: 'button', onclick: () => loeschen(alt) }, 'Rezept löschen')));
+  app.replaceChildren(f, h('div', { class: 'sichern' }, h('div', { class: 'breit reihe' }, h('button', { type: 'button', onclick: () => { entwurf = null; gehe(alt ? '#r-' + alt.id : ''); } }, 'Verwerfen'), h('button', { class: 'haupt', form: 'form' }, 'Speichern'))));
+  hoch(zut); hoch(sch); scrollTo(0, 0);
+}
+async function loeschen(r) {
+  try {
+    await api('rezepte/' + r.id, 'DELETE', {}); rezepte = rezepte.filter(x => x.id !== r.id); location.replace('#');
+    toast('Rezept gelöscht', 'Rückgängig', async () => { try { rezepte = [await api(`rezepte/${r.id}/zurueck`, 'POST', {}), ...rezepte].sort((a, b) => b.erstellt - a.erstellt); malListe(); } catch (e) { toast(e.message); } });
+  } catch (e) { toast(e.message); }
+}
+async function zuschneiden(src) {
+  const i = await ladeBild(src);
+  return new Promise(ok => {
+    const bild = h('img', { src, alt: '' }), rahmen = h('i'), box = h('div', { class: 'schnitt' }, bild, rahmen); let a = null, s = null, aus = null;
+    const pos = e => { const r = box.getBoundingClientRect(); return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))]; };
+    box.onpointerdown = e => { s = pos(e); box.setPointerCapture(e.pointerId); };
+    box.onpointermove = e => { if (!s) return; const p = pos(e); a = { x: Math.min(s[0], p[0]), y: Math.min(s[1], p[1]), w: Math.abs(p[0] - s[0]), h: Math.abs(p[1] - s[1]) }; Object.assign(rahmen.style, { left: a.x * 100 + '%', top: a.y * 100 + '%', width: a.w * 100 + '%', height: a.h * 100 + '%' }); };
+    box.onpointerup = box.onpointercancel = () => { s = null; };
+    const d = dialog(h('h2', {}, 'Ausschnitt wählen'), h('p', {}, 'Zieh mit dem Finger einen Rahmen um das Essen.'), box, h('div', { class: 'reihe' },
+      h('button', { class: 'haupt', type: 'button', onclick: () => { if (!a || a.w < .05 || a.h < .05) return toast('Zieh erst einen Rahmen auf.'); aus = male(i, 1600, .85, { x: a.x * i.width, y: a.y * i.height, w: a.w * i.width, h: a.h * i.height }); d.close(); } }, 'Übernehmen'),
+      h('button', { type: 'button', onclick: () => d.close() }, 'Abbrechen')));
+    d.addEventListener('close', () => ok(aus));
+  });
+}
+
+/* ---------- Einstellungen ---------- */
+function einstellungen() {
+  const code = h('input', { type: 'password', id: 'neucode', minlength: 8, required: true, autocomplete: 'new-password' }), adr = location.origin;
+  const d = dialog(
+    h('h2', {}, 'Einstellungen'), h('p', { class: 'leise' }, `Angemeldet als ${ich}`),
+    h('h3', {}, 'Andere dazuholen'), h('p', {}, 'Schick ihnen diese Adresse. Den Haushaltscode sagst du ihnen am besten persönlich.'), h('p', {}, h('code', {}, adr)),
+    h('div', {}, h('button', { type: 'button', onclick: async () => { try { navigator.share ? await navigator.share({ title: 'Unsere Rezepte', url: adr }) : (await navigator.clipboard.writeText(adr), toast('Adresse kopiert')); } catch { } } }, 'Adresse teilen')),
+    h('h3', {}, 'Direkt aus Instagram und Safari teilen (iPhone)'),
+    h('ol', { class: 'weg' }, h('li', {}, 'App „Kurzbefehle“ öffnen, neuen Kurzbefehl anlegen, „In Rezepte“ nennen.'), h('li', {}, 'In den Details „Im Share-Sheet anzeigen“ einschalten.'), h('li', {}, 'Aktion „URLs öffnen“ hinzufügen. Dort diesen Text eintragen und dahinter die Variable „Kurzbefehleingabe“ setzen: ', h('code', {}, adr + '/?url='))),
+    h('p', { class: 'leise' }, 'Auf Android reicht es, die Seite zum Startbildschirm hinzuzufügen. Danach erscheint „Rezepte“ im Teilen-Menü.'),
+    h('h3', {}, 'Haushaltscode ändern'),
+    h('form', { onsubmit: async e => { e.preventDefault(); try { await api('code', 'POST', { code: code.value }); d.close(); toast('Neuer Code gilt. Alle anderen melden sich neu an.'); } catch (x) { toast(x.message); d.close(); } } }, h('label', {}, 'Neuer Code', code), h('div', {}, h('button', {}, 'Ändern'))),
+    h('div', { class: 'reihe' }, h('a', { href: '/api/export' }, 'Alle Rezepte herunterladen'), h('button', { class: 'text', type: 'button', onclick: async () => { try { await api('abmelden', 'POST', {}); } catch { } ich = null; d.close(); history.replaceState(null, '', '/'); start(); } }, 'Abmelden')),
+    h('button', { class: 'haupt', type: 'button', onclick: () => d.close() }, 'Fertig'));
+}
+start();
