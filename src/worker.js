@@ -13,6 +13,8 @@ const db = env => bereit ||= env.DB.batch([
   'CREATE TABLE IF NOT EXISTS einstellungen (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS rezepte (id TEXT PRIMARY KEY, daten TEXT NOT NULL, erstellt INTEGER NOT NULL, geaendert INTEGER NOT NULL, geloescht INTEGER)',
   'CREATE TABLE IF NOT EXISTS bilder (id TEXT PRIMARY KEY, gross TEXT NOT NULL, klein TEXT NOT NULL, erstellt INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS plan (id TEXT PRIMARY KEY, tag TEXT NOT NULL, rezept TEXT NOT NULL, text TEXT NOT NULL, von TEXT NOT NULL, erstellt INTEGER NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS plan_tag ON plan (tag)',
   'CREATE TABLE IF NOT EXISTS versuche (ip TEXT NOT NULL, zeit INTEGER NOT NULL)',
 ].map(s => env.DB.prepare(s))).catch(e => { bereit = null; throw e; });
 const wert = async (env, k) => (await env.DB.prepare('SELECT v FROM einstellungen WHERE k=?').bind(k).first())?.v;
@@ -54,16 +56,37 @@ const sauber = r => ({
   zutaten: zeilen(r.zutaten, 150, 300), schritte: zeilen(r.schritte, 100, 4000),
   notizen: txt(r.notizen, 4000), quelle: link(r.quelle),
 });
+// Gültiges Datum im Format JJJJ-MM-TT
+const datum = x => { const s = String(x ?? ''), d = new Date(s + 'T00:00:00Z'); if (!/^\d{4}-\d\d-\d\d$/.test(s) || isNaN(d) || d.toISOString().slice(0, 10) !== s) throw new Fehler('Ungültiger Tag.'); return s; };
 const raus = z => ({ id: z.id, erstellt: z.erstellt, geaendert: z.geaendert, ...JSON.parse(z.daten) });
 
+// Führt ein gespeichertes Rezept mit neuem Material zusammen. Name, Kategorie und Notizen bleiben unangetastet.
+async function ergaenzen(env, alt, q, text, bilder) {
+  const material = [q.fertig ? JSON.stringify({ ...q.fertig, bild: undefined }) : q.text, text].filter(Boolean).join('\n\n');
+  if (!material && !bilder.length) throw new Fehler('Es gibt nichts zum Ergänzen.');
+  const { titel, zutaten, schritte, portionen, zeit } = alt;
+  const k = await kiRezept(env, { text: material, bilder, basis: { titel, zutaten, schritte, portionen, zeit } }), n = sauber(k);
+  if (k.gefunden === false || !n.zutaten.length && !n.schritte.length) throw new Fehler('Darin war nichts, was das Rezept ergänzt.', 422, q.art === 'video' ? 'video' : 'leer');
+  const neu = q.quelle && q.quelle !== alt.quelle ? q.quelle : '';
+  const rezept = {
+    ...alt, titel: alt.titel || n.titel, beschreibung: alt.beschreibung || n.beschreibung,
+    zutaten: n.zutaten.length ? n.zutaten : zutaten, schritte: n.schritte.length ? n.schritte : schritte,
+    portionen: portionen || n.portionen, zeit: zeit || n.zeit, quelle: alt.quelle || neu,
+    notizen: alt.quelle && neu && !alt.notizen.includes(neu) ? [alt.notizen, `Ergänzt aus: ${neu}`].filter(Boolean).join('\n\n') : alt.notizen,
+  };
+  const weniger = rezept.zutaten.length < zutaten.length || rezept.schritte.length < schritte.length;
+  return { rezept, bildUrl: q.fertig?.bild || q.bild || '', bildWahl: k.bild || null, hinweis: ['Ergänzt. Schau kurz drüber und speichere dann.', weniger && 'Achtung: Es sind jetzt weniger Einträge als vorher.', txt(k.unklar, 300)].filter(Boolean).join(' ') };
+}
+
 async function einlesen(env, b) {
+  const alt = b.basis && typeof b.basis === 'object' ? sauber(b.basis) : null;
   const text = txt(b.text, 24000);
   const bilder = (Array.isArray(b.bilder) ? b.bilder : []).filter(x => /^data:image\/(jpeg|png|webp);base64,/.test(x) && x.length < 1.5e6).slice(0, 10);
   let q = {};
   if (b.url) {
     try { q = await liesLink(b.url); }
     catch (e) { if (!text && !bilder.length) throw e; q = { quelle: link(b.url) }; }
-    if (q.fertig) {
+    if (q.fertig && !alt) {
       const f = q.fertig;
       if (istDeutsch([...f.zutaten, ...f.schritte].join(' '))) return { rezept: { ...sauber(f), quelle: q.quelle }, bildUrl: f.bild, hinweis: '' };
       try {
@@ -73,6 +96,7 @@ async function einlesen(env, b) {
       return { rezept: { ...sauber(f), quelle: q.quelle }, bildUrl: f.bild, hinweis: 'Die Übersetzung hat nicht geklappt, das Rezept ist im Original übernommen.' };
     }
   }
+  if (alt) return ergaenzen(env, alt, q, text, bilder);
   const alles = [q.text, text].filter(Boolean).join('\n\n');
   if (!alles && !bilder.length) throw new Fehler('Es gibt nichts zum Einlesen.');
   const k = await kiRezept(env, { text: alles, bilder });
@@ -154,6 +178,27 @@ async function api(req, env, url) {
       return json({ id, erstellt: z.erstellt, geaendert: jetzt, ...neu });
     }
   }
+
+  /* Wochenplan */
+  if (pfad === 'plan' && M === 'GET') {
+    const { results } = await env.DB.prepare('SELECT id,tag,rezept,text,von FROM plan WHERE tag>=? AND tag<=? ORDER BY tag, erstellt').bind(datum(url.searchParams.get('von')), datum(url.searchParams.get('bis'))).all();
+    return json(results);
+  }
+  if (pfad === 'plan' && M === 'POST') {
+    const b = await body(), tag = datum(b.tag), id = zufall(9), rid = /^[\w-]{6,40}$/.test(b.rezept || '') ? b.rezept : '';
+    let text = txt(b.text, 150);
+    if (rid) { const z = await env.DB.prepare('SELECT daten FROM rezepte WHERE id=?').bind(rid).first(); if (!z) throw new Fehler('Dieses Rezept gibt es nicht mehr.', 404); text = JSON.parse(z.daten).titel; }
+    if (!text) throw new Fehler('Was soll es geben?');
+    await env.DB.prepare('INSERT INTO plan (id,tag,rezept,text,von,erstellt) VALUES (?,?,?,?,?,?)').bind(id, tag, rid, text, name, Date.now()).run();
+    return json({ id, tag, rezept: rid, text, von: name });
+  }
+  const pm = /^plan\/([\w-]+)$/.exec(pfad);
+  if (pm && M === 'PUT') {
+    const tag = datum((await body()).tag), r = await env.DB.prepare('UPDATE plan SET tag=?, erstellt=? WHERE id=?').bind(tag, Date.now(), pm[1]).run();
+    if (!r.meta.changes) throw new Fehler('Dieser Eintrag ist nicht mehr da.', 404);
+    return json({});
+  }
+  if (pm && M === 'DELETE') { await env.DB.prepare('DELETE FROM plan WHERE id=?').bind(pm[1]).run(); return json({}); }
 
   if (pfad === 'einlesen' && M === 'POST') return json(await einlesen(env, await body()));
   if (pfad === 'ton' && M === 'POST') {

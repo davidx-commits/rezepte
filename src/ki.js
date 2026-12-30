@@ -20,19 +20,28 @@ Regeln:
 - "bild": nur wenn Bilder dabei sind: Nummer des Bildes, das das fertige Gericht am schönsten zeigt, und box_2d = [oben, links, unten, rechts] in Tausendsteln, eng um das Foto ohne Text und Bedienelemente. Zeigt keines Essen: null.
 - Ist gar kein Rezept erkennbar (weder Zutaten noch Zubereitung): {"gefunden":false}`;
 
+const ERGAENZEN = `
+
+ERGÄNZEN: Es gibt schon ein gespeichertes Rezept (BESTEHENDES REZEPT). Das übrige Material vervollständigt es.
+- Gib das ganze, zusammengeführte Rezept zurück, nicht nur das Neue.
+- Alles Bestehende bleibt erhalten. Ergänze fehlende Zutaten, Mengen, Schritte, Zeiten und Portionen an der passenden Stelle.
+- Dieselbe Zutat oder denselben Schritt nicht doppelt aufführen.
+- Bei Widersprüchen bleibt die bestehende Angabe. Nenne den Widerspruch in "unklar".
+- "gefunden" ist false, wenn das neue Material nichts mit einem Rezept zu tun hat.`;
+
 const lies = s => {
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
   return a < 0 || b < a ? null : JSON.parse(s.slice(a, b + 1));
 };
 
-export async function kiRezept(env, { text = '', bilder = [] }) {
-  const inhalt = [{ type: 'text', text: (text ? `QUELLTEXT:\n${text.slice(0, 24000)}` : 'Das Rezept steht in den Bildern.') + (bilder.length ? `\n\nEs folgen ${bilder.length} Bilder, nummeriert ab 1.` : '') },
+export async function kiRezept(env, { text = '', bilder = [], basis = null }) {
+  const inhalt = [{ type: 'text', text: (basis ? `BESTEHENDES REZEPT:\n${JSON.stringify(basis)}\n\n` : '') + (text ? `QUELLTEXT:\n${text.slice(0, 24000)}` : 'Das Rezept steht in den Bildern.') + (bilder.length ? `\n\nEs folgen ${bilder.length} Bilder, nummeriert ab 1.` : '') },
     ...bilder.map(url => ({ type: 'image_url', image_url: { url } }))];
   let grund = '';
   for (const modell of MODELLE) {
     try {
       const a = await env.AI.run(modell, {
-        messages: [{ role: 'system', content: AUFTRAG }, { role: 'user', content: inhalt }],
+        messages: [{ role: 'system', content: AUFTRAG + (basis ? ERGAENZEN : '') }, { role: 'user', content: inhalt }],
         max_completion_tokens: 6000, temperature: 0.1,
         ...(modell.includes('gemma-4') ? { chat_template_kwargs: { enable_thinking: false } } : { max_tokens: 6000 }),
       });
