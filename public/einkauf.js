@@ -17,6 +17,7 @@ export function zerlege(zeile) {
   if (FAKTOR[einheit]) { menge *= FAKTOR[einheit][1]; einheit = FAKTOR[einheit][0]; }
   return { menge, einheit, name: s.replace(ART, '').trim().slice(0, 120) || zeile.trim().slice(0, 120) };
 }
+export const artikelName = n => String(n).replace(/^(klein|groß|mittelgroß|mittler|frisch|reif)(e[rsnm]?)\s+/i, '').trim();
 export const schluessel = name => name.toLowerCase()
   .replace(/\b(frisch|klein|groß|mittelgroß|mittler|rot|gehackt|gerieben|fein|grob|reif|getrocknet|bio)(e|er|es|en|em)?(?=\s)\s*/g, m => /^(rot|getrocknet|gehackt)/.test(m) ? m : '')
   .split(' ').map(w => w.length > 3 ? w.replace(/(en|er|n|e)$/, '') : w).join(' ').trim();
@@ -47,5 +48,26 @@ export const daheim = name => /^(salz|pfeffer|salz (und|&) pfeffer|salz, pfeffer
 export function buendle(posten) {
   const m = new Map();
   for (const p of posten) { const k = schluessel(p.name) + (p.erledigt ? '|x' : ''); (m.get(k) || m.set(k, []).get(k)).push(p); }
-  return [...m].map(([k, l]) => ({ k, name: l.map(p => new Set(l.map(q => q.name)).size > 1 ? p.name.replace(/^(kleine|große|mittelgroße|frische)[rsnm]?\s+/i, '') : p.name).sort((a, b) => b.length - a.length)[0], menge: mengenText(l), aus: [...new Set(l.map(p => p.herkunft).filter(Boolean))], ids: l.map(p => p.id), erledigt: !!l[0].erledigt, art: abteilung(l[0].name) }));
+  return [...m].map(([k, l]) => ({ k, name: l.map(p => new Set(l.map(q => q.name)).size > 1 ? artikelName(p.name) : p.name).sort((a, b) => b.length - a.length)[0], menge: mengenText(l), aus: [...new Set(l.map(p => p.herkunft).filter(Boolean))], ids: l.map(p => p.id), erledigt: !!l[0].erledigt, art: abteilung(l[0].name) }));
 }
+
+/* ---------- Gelernte Vorschläge ---------- */
+const TAG = 864e5;
+const START = ['Milch', 'Eier', 'Butter', 'Brot', 'Käse', 'Joghurt', 'Äpfel', 'Bananen', 'Tomaten', 'Zwiebeln', 'Kartoffeln', 'Nudeln', 'Kaffee', 'Klopapier'];
+// Rhythmus = mittlerer Abstand zwischen den Käufen. Ab drei Käufen gilt er als bekannt.
+export function vorschlaege(oft, korb, jetzt = Date.now()) {
+  const drauf = new Set(korb.filter(p => !p.erledigt).map(p => schluessel(p.name))), bekannt = new Set(oft.map(o => o.k));
+  const gelernt = oft.filter(o => o.anzahl > 0 && !o.versteckt).map(o => {
+    const her = (jetzt - o.zuletzt) / TAG, alle = o.anzahl >= 3 ? Math.max(1, (o.zuletzt - o.erst) / TAG / (o.anzahl - 1)) : null;
+    return { k: o.k, name: o.name, anzahl: o.anzahl, her, alle, faellig: alle != null && her >= alle * .85 && her < Math.max(alle * 5, 30), wert: o.anzahl * .5 ** (her / 60) };
+  }).sort((a, b) => b.wert - a.wert);
+  const start = START.map(name => ({ k: schluessel(name), name, anzahl: 0 })).filter(s => !bekannt.has(s.k));
+  const frei = x => !drauf.has(x.k);
+  return {
+    faellig: gelernt.filter(x => x.faellig && frei(x)),
+    // gerade erst Gekauftes nicht gleich wieder anbieten
+    oft: [...gelernt.filter(x => !x.faellig && frei(x) && x.her > .5), ...(gelernt.length < 14 ? start.filter(frei) : [])],
+    alle: [...gelernt, ...start].map(x => ({ ...x, drauf: drauf.has(x.k), art: abteilung(x.name) })),
+  };
+}
+export const rhythmus = x => !x.anzahl ? 'Vorschlag zum Start' : x.alle ? x.alle < 1.6 ? 'fast täglich' : x.alle < 13 ? `etwa alle ${Math.round(x.alle)} Tage` : `etwa alle ${Math.round(x.alle / 7)} Wochen` : `${x.anzahl}-mal gekauft`;

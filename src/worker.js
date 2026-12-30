@@ -1,4 +1,5 @@
 import { Fehler, KATEGORIEN, hole, istDeutsch, liesLink } from './lesen.js';
+import { artikelName, schluessel as artikel } from '../public/einkauf.js';
 import { kiRezept, kiTon } from './ki.js';
 
 const json = (o, status = 200, kopf = {}) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...kopf } });
@@ -16,6 +17,7 @@ const db = env => bereit ||= env.DB.batch([
   'CREATE TABLE IF NOT EXISTS plan (id TEXT PRIMARY KEY, tag TEXT NOT NULL, rezept TEXT NOT NULL, text TEXT NOT NULL, von TEXT NOT NULL, erstellt INTEGER NOT NULL)',
   'CREATE INDEX IF NOT EXISTS plan_tag ON plan (tag)',
   'CREATE TABLE IF NOT EXISTS einkauf (id TEXT PRIMARY KEY, name TEXT NOT NULL, menge REAL, einheit TEXT NOT NULL, herkunft TEXT NOT NULL, erledigt INTEGER NOT NULL DEFAULT 0, von TEXT NOT NULL, erstellt INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS oft (k TEXT PRIMARY KEY, name TEXT NOT NULL, anzahl INTEGER NOT NULL, erst INTEGER NOT NULL, zuletzt INTEGER NOT NULL, versteckt INTEGER NOT NULL DEFAULT 0)',
   'CREATE TABLE IF NOT EXISTS plan_gekauft (id TEXT PRIMARY KEY)',
   'CREATE TABLE IF NOT EXISTS versuche (ip TEXT NOT NULL, zeit INTEGER NOT NULL)',
 ].map(s => env.DB.prepare(s))).catch(e => { bereit = null; throw e; });
@@ -106,6 +108,20 @@ async function einlesen(env, b) {
   if (k.gefunden === false || !rezept.zutaten.length && !rezept.schritte.length)
     throw new Fehler(q.art === 'video' ? 'In der Beschreibung des Videos steht kein Rezept.' : 'Darin war kein Rezept zu erkennen.', 422, q.art === 'video' ? 'video' : 'leer');
   return { rezept, bildUrl: q.bild || '', bildWahl: k.bild || null, hinweis: txt(k.unklar, 300) };
+}
+
+// Merkt sich Abgehaktes. Derselbe Artikel zählt höchstens einmal in 12 Stunden.
+async function lerne(env, zeilen) {
+  const m = new Map();
+  for (const z of zeilen) { const n = artikelName(z.name), k = artikel(n); if (k) m.set(k, { k, n, hand: m.get(k)?.hand || !z.herkunft ? 1 : 0 }); }
+  if (!m.size) return;
+  const t = Date.now();
+  await env.DB.prepare(`INSERT INTO oft (k,name,anzahl,erst,zuletzt) SELECT value->>'k', value->>'n', 1, ?1, ?1 FROM json_each(?2) WHERE true
+    ON CONFLICT(k) DO UPDATE SET name=excluded.name,
+      versteckt=CASE WHEN k IN (SELECT value->>'k' FROM json_each(?2) WHERE value->>'hand'=1) THEN 0 ELSE versteckt END,
+      erst=CASE WHEN anzahl=0 THEN ?1 ELSE erst END,
+      zuletzt=CASE WHEN ?1-zuletzt>43200000 OR anzahl=0 THEN ?1 ELSE zuletzt END,
+      anzahl=anzahl+(?1-zuletzt>43200000 OR anzahl=0)`).bind(t, JSON.stringify([...m.values()])).run();
 }
 
 async function api(req, env, url) {
@@ -203,6 +219,21 @@ async function api(req, env, url) {
   if (pm && M === 'DELETE') { await env.DB.prepare('DELETE FROM plan WHERE id=?').bind(pm[1]).run(); return json({}); }
 
   /* Einkaufsliste */
+  if (pfad === 'oft' && M === 'GET') {
+    const alle = () => env.DB.prepare('SELECT k,name,anzahl,erst,zuletzt,versteckt FROM oft ORDER BY anzahl DESC, zuletzt DESC LIMIT 400').all().then(r => r.results);
+    let l = await alle();
+    if (!l.length) { // Beim ersten Mal aus dem lernen, was schon abgehakt auf der Liste steht
+      const { results } = await env.DB.prepare('SELECT name,herkunft FROM einkauf WHERE erledigt=1').all();
+      if (results.length) { await lerne(env, results); l = await alle(); }
+    }
+    return json(l);
+  }
+  if (pfad === 'oft' && M === 'PUT') {
+    const b = await body(), n = artikelName(txt(b.name, 120)), k = artikel(n), weg = b.versteckt ? 1 : 0;
+    if (!k) throw new Fehler('Welcher Artikel?');
+    await env.DB.prepare('INSERT INTO oft (k,name,anzahl,erst,zuletzt,versteckt) VALUES (?1,?2,0,0,0,?3) ON CONFLICT(k) DO UPDATE SET versteckt=?3').bind(k, n, weg).run();
+    return json({});
+  }
   if (pfad === 'einkauf') {
     const ids = b => { const l = (Array.isArray(b.ids) ? b.ids : []).filter(x => /^[\w-]{6,40}$/.test(x)).slice(0, 500); return JSON.stringify(l); };
     if (M === 'POST') {
@@ -215,7 +246,9 @@ async function api(req, env, url) {
         env.DB.prepare('INSERT OR IGNORE INTO plan_gekauft (id) SELECT value FROM json_each(?)').bind(plan),
       ]);
     } else if (M === 'PUT') {
-      const b = await body(); await env.DB.prepare('UPDATE einkauf SET erledigt=? WHERE id IN (SELECT value FROM json_each(?))').bind(b.erledigt ? 1 : 0, ids(b)).run();
+      const b = await body(), an = b.erledigt ? 1 : 0;
+      const { results: neu } = await env.DB.prepare('UPDATE einkauf SET erledigt=?1 WHERE erledigt<>?1 AND id IN (SELECT value FROM json_each(?2)) RETURNING name, herkunft').bind(an, ids(b)).all();
+      if (an) await lerne(env, neu);
     } else if (M === 'DELETE') await env.DB.prepare('DELETE FROM einkauf WHERE id IN (SELECT value FROM json_each(?))').bind(ids(await body())).run();
     const { results } = await env.DB.prepare('SELECT id,name,menge,einheit,herkunft,erledigt FROM einkauf ORDER BY erstellt').all();
     return json(results);

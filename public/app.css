@@ -135,3 +135,10 @@ code{background:var(--flaeche);padding:3px 8px;border-radius:8px;overflow-wrap:a
 ::view-transition-old(root),::view-transition-new(root){animation-duration:.18s}
 @media(prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
 .tag.foto::after{background:linear-gradient(#000a,#0003 38%,#0002 50%,#000c)}
+#oft section{margin-top:20px}#oft h2{padding-bottom:8px}
+.vorrat{display:flex;flex-wrap:wrap;gap:8px}#oft>.vorrat{margin-top:14px}
+.vorrat button{min-height:44px;padding:0 16px 0 11px;font-size:15px;display:flex;align-items:center;gap:6px;max-width:100%;text-align:left}.vorrat svg{width:17px;flex:none;stroke-width:2.2;color:var(--akzent)}
+.vorrat .alle{background:none;padding:0 10px;text-decoration:underline;text-underline-offset:3px}
+.faellig button{background:light-dark(#fde6df,#43200f)}
+.artikel{display:flex;align-items:center;border-bottom:1px solid var(--linie)}.artikel .rund{background:none;color:var(--leise)}.artikel .rund svg{width:18px}
+.posten section{margin-bottom:20px}.posten h3{font-size:15px;letter-spacing:0;color:var(--leise);font-weight:500}.posten .artikel [aria-pressed=false]{color:inherit}

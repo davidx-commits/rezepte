@@ -1,9 +1,9 @@
-import { REIHE, buendle, daheim, schluessel, zerlege } from './einkauf.js';
+import { REIHE, buendle, daheim, rhythmus, schluessel, vorschlaege, zerlege } from './einkauf.js';
 import { rechne } from './menge.js';
 import { ausDatei, ladeBild, lies, male, standbilder, ton } from './medien.js';
 
 const app = document.getElementById('app');
-let ich = null, kategorien = [], rezepte = [], suche = '', filter = 'Alle', entwurf = null, sperre = null, listeY = 0, plan = [], versatz = 0, herkunft = '', korb = [], haken = new Map(), kuhr;
+let ich = null, kategorien = [], rezepte = [], suche = '', filter = 'Alle', entwurf = null, sperre = null, listeY = 0, plan = [], versatz = 0, herkunft = '', korb = [], haken = new Map(), kuhr, oft = [];
 
 /* ---------- Helfer ---------- */
 function h(tag, eig = {}, ...kinder) {
@@ -429,31 +429,64 @@ function aufListe(gerichte) {
   d.classList.add('hoch'); mal();
 }
 function einkauf() {
-  const feld = h('input', { id: 'posten', maxlength: 120, autocomplete: 'off', enterkeyhint: 'done', placeholder: 'z. B. 2 l Milch', 'aria-label': 'Etwas auf die Liste setzen' });
+  const feld = h('input', { id: 'posten', maxlength: 120, autocomplete: 'off', enterkeyhint: 'done', placeholder: 'z. B. 2 l Milch', 'aria-label': 'Etwas auf die Liste setzen', oninput: () => malOft() });
   app.replaceChildren(h('header', { class: 'kopf breit' }, h('h1', {}, 'Einkauf'), h('button', { type: 'button', onclick: () => ausPlan() }, 'Aus Wochenplan')),
     h('main', { class: 'breit korb' }, h('form', { class: 'suchfeld', onsubmit: async e => {
-      e.preventDefault(); const t = feld.value.trim(); if (!t) return; feld.value = ''; feld.focus();
+      e.preventDefault(); const t = feld.value.trim(); if (!t) return; feld.value = ''; feld.focus(); malOft();
       try { korb = await api('einkauf', 'POST', { posten: [zerlege(t)] }); malKorb(); } catch (x) { if (!feld.value) feld.value = t; toast(x.message); }
-    } }, icon('plus'), feld), h('div', { id: 'korb' })), leiste('#einkauf'));
-  malKorb(); scrollTo(0, 0); holeKorb(); kuhr = setInterval(() => { if (!document.hidden) holeKorb(); }, 6000);
+    } }, icon('plus'), feld), h('div', { id: 'oft' }), h('div', { id: 'korb' })), leiste('#einkauf'));
+  malKorb(); scrollTo(0, 0); holeKorb(); holeOft(); kuhr = setInterval(() => { if (!document.hidden) holeKorb(); }, 6000);
 }
+/* Vorschläge: lernen aus dem, was abgehakt wird */
+const holeOft = async () => { try { oft = await api('oft'); malOft(); } catch { } };
+async function dazu(name) {
+  try { korb = await api('einkauf', 'POST', { posten: [{ name }] }); malKorb(); return true; } catch (e) { toast(e.message); }
+}
+function malOft() {
+  const z = document.getElementById('oft'); if (!z) return;
+  const v = vorschlaege(oft, sichtbar()), t = document.getElementById('posten').value.trim(), w = zerlege(t || 'x').name.toLowerCase();
+  const chip = x => h('button', { type: 'button', 'aria-label': `${x.name} auf die Liste`, onclick: async e => { e.currentTarget.disabled = true; if (await dazu(x.name) && t) { document.getElementById('posten').value = ''; } malOft(); } }, icon('plus'), x.name);
+  if (t) { const l = v.alle.filter(x => !x.drauf && x.name.toLowerCase().includes(w)).slice(0, 8); return z.replaceChildren(l.length ? h('div', { class: 'vorrat' }, l.map(chip)) : ''); }
+  const n = Math.max(4, 9 - v.faellig.length);
+  z.replaceChildren(
+    v.faellig.length ? h('section', {}, h('h2', {}, 'Wieder fällig?'), h('div', { class: 'vorrat faellig' }, v.faellig.slice(0, 8).map(chip))) : '',
+    h('section', {}, h('h2', {}, 'Oft gekauft'), h('div', { class: 'vorrat' }, v.oft.slice(0, n).map(chip), h('button', { type: 'button', class: 'alle', onclick: alleArtikel }, 'Alle ansehen'))));
+}
+function alleArtikel() {
+  const l = h('div', { class: 'rolle posten' }), feld = h('input', { id: 'artikelsuche', type: 'search', placeholder: 'Artikel suchen', 'aria-label': 'Artikel suchen', oninput: () => mal() });
+  const mal = () => {
+    const w = feld.value.trim().toLowerCase(), a = vorschlaege(oft, sichtbar()).alle.filter(x => x.name.toLowerCase().includes(w));
+    l.replaceChildren(...REIHE.map(r => [r, a.filter(x => x.art === r)]).filter(([, x]) => x.length).map(([r, x]) => h('section', {}, h('h3', {}, r), x.map(y => h('div', { class: 'artikel' },
+      h('button', { type: 'button', class: 'haken', 'aria-pressed': String(y.drauf), onclick: async () => {
+        if (!y.drauf) await dazu(y.name);
+        else { const ids = sichtbar().filter(p => !p.erledigt && schluessel(p.name) === y.k), hand = ids.filter(p => !p.herkunft); if (hand.length < ids.length) return toast('Das kommt aus einem Rezept. Entfernen kannst du es auf der Liste.'); try { korb = await api('einkauf', 'DELETE', { ids: hand.map(p => p.id) }); malKorb(); } catch (e) { toast(e.message); } }
+        mal(); malOft();
+      } }, h('i', {}, icon('haken')), h('span', {}, h('b', {}, y.name), h('small', {}, rhythmus(y)))),
+      rund('zu', `${y.name} nicht mehr vorschlagen`, async () => { try { await api('oft', 'PUT', { name: y.name, versteckt: true }); await holeOft(); mal(); } catch (e) { toast(e.message); } }))))),
+      a.length ? '' : h('p', { class: 'leise' }, 'Dazu gibt es noch nichts.'));
+  };
+  const d = dialog(h('h2', {}, 'Eure Artikel'), feld, l, h('button', { class: 'haupt', type: 'button', onclick: () => d.close() }, 'Fertig'));
+  d.classList.add('hoch'); mal();
+}
+const sichtbar = () => korb.map(p => ({ ...p, erledigt: haken.get(p.id) ?? !!p.erledigt }));
 // Haken gelten sofort und werden bei schlechtem Netz im Markt nachgereicht
 let sendet = false;
 async function holeKorb() {
   if (sendet) return; sendet = true;
+  let neu = false;
   try {
     while (haken.size) {
       const wert = [...haken.values()][0], ids = [...haken].filter(([, v]) => v === wert).map(([k]) => k);
-      await api('einkauf', 'PUT', { ids, erledigt: wert }); ids.forEach(i => { if (haken.get(i) === wert) haken.delete(i); });
+      await api('einkauf', 'PUT', { ids, erledigt: wert }); neu ||= wert; ids.forEach(i => { if (haken.get(i) === wert) haken.delete(i); });
     }
-    korb = await api('einkauf'); malKorb();
+    korb = await api('einkauf'); malKorb(); if (neu) holeOft();
   } catch { } finally { sendet = false; }
 }
 let korbBild = '';
 function malKorb() {
   const z = document.getElementById('korb'); if (!z) return;
-  const b = buendle(korb.map(p => ({ ...p, erledigt: haken.get(p.id) ?? !!p.erledigt }))), neu = JSON.stringify(b);
-  if (neu === korbBild && z.childElementCount) return; korbBild = neu;
+  const b = buendle(sichtbar()), neu = JSON.stringify(b);
+  if (neu === korbBild && z.childElementCount) return; korbBild = neu; malOft();
   const offen = b.filter(x => !x.erledigt), fertig = b.filter(x => x.erledigt);
   const zeile = x => h('li', {}, h('button', { type: 'button', class: 'haken gross', 'aria-pressed': String(x.erledigt), onclick: () => { x.ids.forEach(i => haken.set(i, !x.erledigt)); malKorb(); holeKorb(); } }, h('i', {}, icon('haken')), h('span', {}, h('b', {}, x.name), x.aus.length > 0 && h('small', {}, x.aus.join(', '))), h('em', {}, x.menge)),
     !x.erledigt && rund('zu', `${x.name} entfernen`, () => weg(x.ids)));
