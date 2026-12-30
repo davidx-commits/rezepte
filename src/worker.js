@@ -20,7 +20,15 @@ const db = env => bereit ||= env.DB.batch([
   'CREATE TABLE IF NOT EXISTS oft (k TEXT PRIMARY KEY, name TEXT NOT NULL, anzahl INTEGER NOT NULL, erst INTEGER NOT NULL, zuletzt INTEGER NOT NULL, versteckt INTEGER NOT NULL DEFAULT 0)',
   'CREATE TABLE IF NOT EXISTS plan_gekauft (id TEXT PRIMARY KEY)',
   'CREATE TABLE IF NOT EXISTS versuche (ip TEXT NOT NULL, zeit INTEGER NOT NULL)',
-].map(s => env.DB.prepare(s))).catch(e => { bereit = null; throw e; });
+].map(s => env.DB.prepare(s))).then(() => erweitere(env)).catch(e => { bereit = null; throw e; });
+// Spalten, die nach dem ersten Start dazukamen. markt: '' = Supermarkt, 'dm' = Drogerie
+async function erweitere(env) {
+  if (+await wert(env, 'schema') >= 2) return;
+  for (const s of ["ALTER TABLE einkauf ADD COLUMN markt TEXT NOT NULL DEFAULT ''", 'ALTER TABLE oft ADD COLUMN markt TEXT'])
+    try { await env.DB.prepare(s).run(); } catch (e) { if (!/duplicate column/i.test(e?.message)) throw e; }
+  await env.DB.prepare("INSERT OR REPLACE INTO einstellungen (k,v) VALUES ('schema','2')").run();
+}
+const markt = x => x === 'dm' ? 'dm' : '';
 const wert = async (env, k) => (await env.DB.prepare('SELECT v FROM einstellungen WHERE k=?').bind(k).first())?.v;
 
 /* ---------- Zugang: ein gemeinsamer Haushaltscode, dazu der eigene Name ---------- */
@@ -113,11 +121,11 @@ async function einlesen(env, b) {
 // Merkt sich Abgehaktes. Derselbe Artikel zählt höchstens einmal in 12 Stunden.
 async function lerne(env, zeilen) {
   const m = new Map();
-  for (const z of zeilen) { const n = artikelName(z.name), k = artikel(n); if (k) m.set(k, { k, n, hand: m.get(k)?.hand || !z.herkunft ? 1 : 0 }); }
+  for (const z of zeilen) { const n = artikelName(z.name), k = artikel(n); if (k) m.set(k, { k, n, markt: markt(z.markt), hand: m.get(k)?.hand || !z.herkunft ? 1 : 0 }); }
   if (!m.size) return;
   const t = Date.now();
-  await env.DB.prepare(`INSERT INTO oft (k,name,anzahl,erst,zuletzt) SELECT value->>'k', value->>'n', 1, ?1, ?1 FROM json_each(?2) WHERE true
-    ON CONFLICT(k) DO UPDATE SET name=excluded.name,
+  await env.DB.prepare(`INSERT INTO oft (k,name,anzahl,erst,zuletzt,markt) SELECT value->>'k', value->>'n', 1, ?1, ?1, value->>'markt' FROM json_each(?2) WHERE true
+    ON CONFLICT(k) DO UPDATE SET name=excluded.name, markt=excluded.markt,
       versteckt=CASE WHEN k IN (SELECT value->>'k' FROM json_each(?2) WHERE value->>'hand'=1) THEN 0 ELSE versteckt END,
       erst=CASE WHEN anzahl=0 THEN ?1 ELSE erst END,
       zuletzt=CASE WHEN ?1-zuletzt>43200000 OR anzahl=0 THEN ?1 ELSE zuletzt END,
@@ -220,10 +228,10 @@ async function api(req, env, url) {
 
   /* Einkaufsliste */
   if (pfad === 'oft' && M === 'GET') {
-    const alle = () => env.DB.prepare('SELECT k,name,anzahl,erst,zuletzt,versteckt FROM oft ORDER BY anzahl DESC, zuletzt DESC LIMIT 400').all().then(r => r.results);
+    const alle = () => env.DB.prepare('SELECT k,name,anzahl,erst,zuletzt,versteckt,markt FROM oft ORDER BY anzahl DESC, zuletzt DESC LIMIT 400').all().then(r => r.results);
     let l = await alle();
     if (!l.length) { // Beim ersten Mal aus dem lernen, was schon abgehakt auf der Liste steht
-      const { results } = await env.DB.prepare('SELECT name,herkunft FROM einkauf WHERE erledigt=1').all();
+      const { results } = await env.DB.prepare('SELECT name,herkunft,markt FROM einkauf WHERE erledigt=1').all();
       if (results.length) { await lerne(env, results); l = await alle(); }
     }
     return json(l);
@@ -231,26 +239,29 @@ async function api(req, env, url) {
   if (pfad === 'oft' && M === 'PUT') {
     const b = await body(), n = artikelName(txt(b.name, 120)), k = artikel(n), weg = b.versteckt ? 1 : 0;
     if (!k) throw new Fehler('Welcher Artikel?');
-    await env.DB.prepare('INSERT INTO oft (k,name,anzahl,erst,zuletzt,versteckt) VALUES (?1,?2,0,0,0,?3) ON CONFLICT(k) DO UPDATE SET versteckt=?3').bind(k, n, weg).run();
+    await env.DB.prepare('INSERT INTO oft (k,name,anzahl,erst,zuletzt,versteckt,markt) VALUES (?1,?2,0,0,0,?3,?4) ON CONFLICT(k) DO UPDATE SET versteckt=?3').bind(k, n, weg, markt(b.markt)).run();
     return json({});
   }
   if (pfad === 'einkauf') {
     const ids = b => { const l = (Array.isArray(b.ids) ? b.ids : []).filter(x => /^[\w-]{6,40}$/.test(x)).slice(0, 500); return JSON.stringify(l); };
     if (M === 'POST') {
       const b = await body(), jetzt = Date.now();
-      const neu = (Array.isArray(b.posten) ? b.posten : []).slice(0, 300).map((p, i) => ({ id: zufall(9), name: txt(p?.name, 120), menge: p?.menge > 0 && p.menge < 1e6 ? +p.menge : null, einheit: txt(p?.einheit, 12), herkunft: txt(p?.herkunft, 150), erledigt: p?.erledigt ? 1 : 0, zeit: jetzt + i })).filter(p => p.name);
+      const neu = (Array.isArray(b.posten) ? b.posten : []).slice(0, 300).map((p, i) => ({ id: zufall(9), name: txt(p?.name, 120), menge: p?.menge > 0 && p.menge < 1e6 ? +p.menge : null, einheit: txt(p?.einheit, 12), herkunft: txt(p?.herkunft, 150), erledigt: p?.erledigt ? 1 : 0, markt: markt(p?.markt), zeit: jetzt + i })).filter(p => p.name);
       if (!neu.length) throw new Fehler('Was soll auf die Liste?');
       const plan = JSON.stringify((Array.isArray(b.plan) ? b.plan : []).filter(x => /^[\w-]{6,40}$/.test(x)).slice(0, 100));
       await env.DB.batch([
-        env.DB.prepare("INSERT INTO einkauf (id,name,menge,einheit,herkunft,erledigt,von,erstellt) SELECT value->>'id', value->>'name', value->>'menge', value->>'einheit', value->>'herkunft', value->>'erledigt', ?, value->>'zeit' FROM json_each(?)").bind(name, JSON.stringify(neu)),
+        env.DB.prepare("INSERT INTO einkauf (id,name,menge,einheit,herkunft,erledigt,markt,von,erstellt) SELECT value->>'id', value->>'name', value->>'menge', value->>'einheit', value->>'herkunft', value->>'erledigt', value->>'markt', ?, value->>'zeit' FROM json_each(?)").bind(name, JSON.stringify(neu)),
         env.DB.prepare('INSERT OR IGNORE INTO plan_gekauft (id) SELECT value FROM json_each(?)').bind(plan),
       ]);
     } else if (M === 'PUT') {
       const b = await body(), an = b.erledigt ? 1 : 0;
-      const { results: neu } = await env.DB.prepare('UPDATE einkauf SET erledigt=?1 WHERE erledigt<>?1 AND id IN (SELECT value FROM json_each(?2)) RETURNING name, herkunft').bind(an, ids(b)).all();
+      if ('markt' in b) await env.DB.prepare('UPDATE einkauf SET markt=? WHERE id IN (SELECT value FROM json_each(?))').bind(markt(b.markt), ids(b)).run();
+      else {
+      const { results: neu } = await env.DB.prepare('UPDATE einkauf SET erledigt=?1 WHERE erledigt<>?1 AND id IN (SELECT value FROM json_each(?2)) RETURNING name, herkunft, markt').bind(an, ids(b)).all();
       if (an) await lerne(env, neu);
+      }
     } else if (M === 'DELETE') await env.DB.prepare('DELETE FROM einkauf WHERE id IN (SELECT value FROM json_each(?))').bind(ids(await body())).run();
-    const { results } = await env.DB.prepare('SELECT id,name,menge,einheit,herkunft,erledigt FROM einkauf ORDER BY erstellt').all();
+    const { results } = await env.DB.prepare('SELECT id,name,menge,einheit,herkunft,erledigt,markt FROM einkauf ORDER BY erstellt').all();
     return json(results);
   }
 

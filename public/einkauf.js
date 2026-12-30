@@ -40,34 +40,49 @@ const ABTEILUNG = [
   ['Brot', /brot|brötchen|toast|baguette|wrap|tortilla|ciabatta|naan/],
   ['Getränke', /wasser|saft|wein\b|bier|cola|limo|kaffee|tee\b/],
 ];
-export const REIHE = ['Obst & Gemüse', 'Brot', 'Fleisch & Fisch', 'Kühlregal', 'Vorrat', 'Gewürze', 'Tiefkühl', 'Getränke', 'Sonstiges'];
-export const abteilung = name => ABTEILUNG.find(([, r]) => r.test(name.toLowerCase()))?.[0] || 'Sonstiges';
+const DROGERIE = [
+  ['Baby & Kind', /windel|pampers|feuchttücher|baby|schnuller|pre-?milch|folgemilch|kindermilch|quetschie|wundschutz/],
+  ['Papier & Beutel', /klopapier|toilettenpapier|küchenrolle|küchenpapier|taschentücher|tempos|müllbeutel|müllsäcke|backpapier|alufolie|frischhaltefolie|gefrierbeutel|servietten/],
+  ['Putzen & Waschen', /waschmittel|weichspüler|spülmittel|spülmaschinen|geschirrspül|klarspüler|spülschw|reiniger|entkalker|schwämme|schwamm|putz|fleckenent|raumduft|staubsauger|akkus\b|batterien/],
+  ['Gesundheit', /pflaster|vitamin|magnesium|nasenspray|desinfektion|verband|fieberthermometer|hustenbonbon|ohrstöpsel/],
+  ['Pflege & Bad', /zahn|mundspül|duschgel|duschbad|shampoo|spülung|haarspray|haargel|haarkur|\bdeo\b|deodorant|seife|handcreme|gesichtscreme|nachtcreme|tagescreme|bodylotion|körperlotion|sonnencreme|sonnenmilch|lippenpflege|labello|rasier|wattepads|wattestäbchen|kosmetik|make-?up|mascara|nagellack|tampons|\bbinden\b|slipeinlagen|kondome|parfum/],
+];
+export const istDrogerie = name => DROGERIE.some(([, r]) => r.test(name.toLowerCase()));
+const REIHE_DM = ['Pflege & Bad', 'Baby & Kind', 'Gesundheit', 'Putzen & Waschen', 'Papier & Beutel', 'Lebensmittel', 'Sonstiges'];
+export const reihe = markt => markt === 'dm' ? REIHE_DM : REIHE;
+const REIHE = ['Obst & Gemüse', 'Brot', 'Fleisch & Fisch', 'Kühlregal', 'Vorrat', 'Gewürze', 'Tiefkühl', 'Getränke', 'Drogerie', 'Sonstiges'];
+export const abteilung = (name, markt = '') => {
+  const s = name.toLowerCase(), d = DROGERIE.find(([, r]) => r.test(s))?.[0];
+  if (markt === 'dm') return d || (ABTEILUNG.some(([, r]) => r.test(s)) ? 'Lebensmittel' : 'Sonstiges');
+  return d ? 'Drogerie' : ABTEILUNG.find(([, r]) => r.test(s))?.[0] || 'Sonstiges';
+};
 export const daheim = name => /^(salz|pfeffer|salz (und|&) pfeffer|salz, pfeffer|(heißes |kaltes |warmes |lauwarmes )?wasser)$/i.test(name.trim());
 
 // Zeilen mit gleichem Namen werden eine Zeile; abgehakte bleiben getrennt.
 export function buendle(posten) {
   const m = new Map();
   for (const p of posten) { const k = schluessel(p.name) + (p.erledigt ? '|x' : ''); (m.get(k) || m.set(k, []).get(k)).push(p); }
-  return [...m].map(([k, l]) => ({ k, name: l.map(p => new Set(l.map(q => q.name)).size > 1 ? artikelName(p.name) : p.name).sort((a, b) => b.length - a.length)[0], menge: mengenText(l), aus: [...new Set(l.map(p => p.herkunft).filter(Boolean))], ids: l.map(p => p.id), erledigt: !!l[0].erledigt, art: abteilung(l[0].name) }));
+  return [...m].map(([k, l]) => ({ k, name: l.map(p => new Set(l.map(q => q.name)).size > 1 ? artikelName(p.name) : p.name).sort((a, b) => b.length - a.length)[0], menge: mengenText(l), aus: [...new Set(l.map(p => p.herkunft).filter(Boolean))], ids: l.map(p => p.id), erledigt: !!l[0].erledigt, art: abteilung(l[0].name, l[0].markt) }));
 }
 
 /* ---------- Gelernte Vorschläge ---------- */
 const TAG = 864e5;
-const START = ['Milch', 'Eier', 'Butter', 'Brot', 'Käse', 'Joghurt', 'Äpfel', 'Bananen', 'Tomaten', 'Zwiebeln', 'Kartoffeln', 'Nudeln', 'Kaffee', 'Klopapier'];
+const START_DM = ['Klopapier', 'Küchenrolle', 'Taschentücher', 'Zahnpasta', 'Duschgel', 'Shampoo', 'Deo', 'Handseife', 'Waschmittel', 'Spülmittel', 'Spülmaschinentabs', 'Müllbeutel', 'Windeln', 'Feuchttücher'];
+const START = ['Milch', 'Eier', 'Butter', 'Brot', 'Käse', 'Joghurt', 'Äpfel', 'Bananen', 'Tomaten', 'Zwiebeln', 'Kartoffeln', 'Nudeln', 'Kaffee', 'Mineralwasser'];
 // Rhythmus = mittlerer Abstand zwischen den Käufen. Ab drei Käufen gilt er als bekannt.
-export function vorschlaege(oft, korb, jetzt = Date.now()) {
+export function vorschlaege(oft, korb, markt = '', jetzt = Date.now()) {
   const drauf = new Set(korb.filter(p => !p.erledigt).map(p => schluessel(p.name))), bekannt = new Set(oft.map(o => o.k));
-  const gelernt = oft.filter(o => o.anzahl > 0 && !o.versteckt).map(o => {
+  const gelernt = oft.filter(o => o.anzahl > 0 && !o.versteckt && (o.markt ?? (istDrogerie(o.name) ? 'dm' : '')) === markt).map(o => {
     const her = (jetzt - o.zuletzt) / TAG, alle = o.anzahl >= 3 ? Math.max(1, (o.zuletzt - o.erst) / TAG / (o.anzahl - 1)) : null;
     return { k: o.k, name: o.name, anzahl: o.anzahl, her, alle, faellig: alle != null && her >= alle * .85 && her < Math.max(alle * 5, 30), wert: o.anzahl * .5 ** (her / 60) };
   }).sort((a, b) => b.wert - a.wert);
-  const start = START.map(name => ({ k: schluessel(name), name, anzahl: 0 })).filter(s => !bekannt.has(s.k));
+  const start = (markt === 'dm' ? START_DM : START).map(name => ({ k: schluessel(name), name, anzahl: 0 })).filter(s => !bekannt.has(s.k));
   const frei = x => !drauf.has(x.k);
   return {
     faellig: gelernt.filter(x => x.faellig && frei(x)),
     // gerade erst Gekauftes nicht gleich wieder anbieten
     oft: [...gelernt.filter(x => !x.faellig && frei(x) && x.her > .5), ...(gelernt.length < 14 ? start.filter(frei) : [])],
-    alle: [...gelernt, ...start].map(x => ({ ...x, drauf: drauf.has(x.k), art: abteilung(x.name) })),
+    alle: [...gelernt, ...start].map(x => ({ ...x, drauf: drauf.has(x.k), art: abteilung(x.name, markt) })),
   };
 }
 export const rhythmus = x => !x.anzahl ? 'Vorschlag zum Start' : x.alle ? x.alle < 1.6 ? 'fast täglich' : x.alle < 13 ? `etwa alle ${Math.round(x.alle)} Tage` : `etwa alle ${Math.round(x.alle / 7)} Wochen` : `${x.anzahl}-mal gekauft`;

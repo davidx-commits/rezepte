@@ -142,3 +142,10 @@ code{background:var(--flaeche);padding:3px 8px;border-radius:8px;overflow-wrap:a
 .faellig button{background:light-dark(#fde6df,#43200f)}
 .artikel{display:flex;align-items:center;border-bottom:1px solid var(--linie)}.artikel .rund{background:none;color:var(--leise)}.artikel .rund svg{width:18px}
 .posten section{margin-bottom:20px}.posten h3{font-size:15px;letter-spacing:0;color:var(--leise);font-weight:500}.posten .artikel [aria-pressed=false]{color:inherit}
+.maerkte{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:999px;background:var(--flaeche);margin-bottom:12px}
+.maerkte button{background:none;color:var(--leise);display:flex;align-items:center;justify-content:center;gap:8px}
+.maerkte [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.maerkte span{font-size:14px;min-width:24px;padding:1px 7px;border-radius:99px;background:var(--linie);color:var(--ink);font-variant-numeric:tabular-nums}
+.maerkte [aria-pressed=true] span{background:var(--akzent);color:var(--aufakzent)}
+.korb li .zudm{flex:none;padding:0 13px;min-height:44px;font-size:14px;margin-left:10px}
+.kopf{min-height:calc(90px + env(safe-area-inset-top))}

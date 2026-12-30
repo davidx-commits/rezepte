@@ -1,9 +1,10 @@
-import { REIHE, buendle, daheim, rhythmus, schluessel, vorschlaege, zerlege } from './einkauf.js';
+import { buendle, daheim, istDrogerie, reihe, rhythmus, schluessel, vorschlaege, zerlege } from './einkauf.js';
 import { rechne } from './menge.js';
 import { ausDatei, ladeBild, lies, male, standbilder, ton } from './medien.js';
 
 const app = document.getElementById('app');
-let ich = null, kategorien = [], rezepte = [], suche = '', filter = 'Alle', entwurf = null, sperre = null, listeY = 0, plan = [], versatz = 0, herkunft = '', korb = [], haken = new Map(), kuhr, oft = [];
+let ich = null, kategorien = [], rezepte = [], suche = '', filter = 'Alle', entwurf = null, sperre = null, listeY = 0, plan = [], versatz = 0, herkunft = '', korb = [], haken = new Map(), kuhr, oft = [], markt = '';
+try { markt = localStorage.getItem('markt') === 'dm' ? 'dm' : ''; } catch { }
 
 /* ---------- Helfer ---------- */
 function h(tag, eig = {}, ...kinder) {
@@ -421,7 +422,7 @@ function aufListe(gerichte) {
     const drin = new Set(buendle(alle()).filter(an).map(x => x.k)); ok.disabled = true;
     try {
       korb = await api('einkauf', 'POST', { posten: alle().filter(p => drin.has(schluessel(p.name))), plan: gerichte.filter(g => g.an && g.plan).map(g => g.plan) });
-      d.close(); toast('Auf der Einkaufsliste', location.hash === '#einkauf' ? '' : 'Ansehen', () => gehe('#einkauf')); malKorb();
+      d.close(); toast('Auf der Einkaufsliste', location.hash === '#einkauf' ? '' : 'Ansehen', () => { markt = ''; gehe('#einkauf'); }); malKorb();
       if (location.hash === '#plan') planer();
     } catch (e) { toast(e.message); ok.disabled = false; }
   };
@@ -429,22 +430,31 @@ function aufListe(gerichte) {
   d.classList.add('hoch'); mal();
 }
 function einkauf() {
-  const feld = h('input', { id: 'posten', maxlength: 120, autocomplete: 'off', enterkeyhint: 'done', placeholder: 'z. B. 2 l Milch', 'aria-label': 'Etwas auf die Liste setzen', oninput: () => malOft() });
-  app.replaceChildren(h('header', { class: 'kopf breit' }, h('h1', {}, 'Einkauf'), h('button', { type: 'button', onclick: () => ausPlan() }, 'Aus Wochenplan')),
-    h('main', { class: 'breit korb' }, h('form', { class: 'suchfeld', onsubmit: async e => {
+  const feld = h('input', { id: 'posten', maxlength: 120, autocomplete: 'off', enterkeyhint: 'done', placeholder: markt ? 'z. B. Zahnpasta' : 'z. B. 2 l Milch', 'aria-label': 'Etwas auf die Liste setzen', oninput: () => malOft() });
+  app.replaceChildren(h('header', { class: 'kopf breit' }, h('h1', {}, 'Einkauf'), !markt && h('button', { type: 'button', onclick: () => ausPlan() }, 'Aus Wochenplan')),
+    h('main', { class: 'breit korb' }, h('div', { class: 'maerkte', id: 'maerkte', role: 'group', 'aria-label': 'Liste wählen' }), h('form', { class: 'suchfeld', onsubmit: async e => {
       e.preventDefault(); const t = feld.value.trim(); if (!t) return; feld.value = ''; feld.focus(); malOft();
-      try { korb = await api('einkauf', 'POST', { posten: [zerlege(t)] }); malKorb(); } catch (x) { if (!feld.value) feld.value = t; toast(x.message); }
+      try { korb = await api('einkauf', 'POST', { posten: [{ ...zerlege(t), markt }] }); malKorb(); } catch (x) { if (!feld.value) feld.value = t; toast(x.message); }
     } }, icon('plus'), feld), h('div', { id: 'oft' }), h('div', { id: 'korb' })), leiste('#einkauf'));
   malKorb(); scrollTo(0, 0); holeKorb(); holeOft(); kuhr = setInterval(() => { if (!document.hidden) holeKorb(); }, 6000);
+}
+const wechsle = m => { if (m === markt) return; markt = m; try { localStorage.setItem('markt', m); } catch { } korbBild = ''; clearInterval(kuhr); einkauf(); };
+function malMaerkte() {
+  const z = document.getElementById('maerkte'); if (!z) return;
+  const n = m => buendle(sichtbar().filter(p => !p.erledigt && (p.markt || '') === m)).length;
+  z.replaceChildren(...[['', 'Supermarkt'], ['dm', 'dm']].map(([m, t]) => h('button', { type: 'button', 'aria-pressed': String(m === markt), onclick: () => wechsle(m) }, t, n(m) > 0 && h('span', {}, String(n(m))))));
+}
+async function verschiebe(x) {
+  try { korb = await api('einkauf', 'PUT', { ids: x.ids, markt: 'dm' }); malKorb(); toast(`${x.name} steht jetzt bei dm`, 'Ansehen', () => wechsle('dm')); } catch (e) { toast(e.message); }
 }
 /* Vorschläge: lernen aus dem, was abgehakt wird */
 const holeOft = async () => { try { oft = await api('oft'); malOft(); } catch { } };
 async function dazu(name) {
-  try { korb = await api('einkauf', 'POST', { posten: [{ name }] }); malKorb(); return true; } catch (e) { toast(e.message); }
+  try { korb = await api('einkauf', 'POST', { posten: [{ name, markt }] }); malKorb(); return true; } catch (e) { toast(e.message); }
 }
 function malOft() {
   const z = document.getElementById('oft'); if (!z) return;
-  const v = vorschlaege(oft, sichtbar()), t = document.getElementById('posten').value.trim(), w = zerlege(t || 'x').name.toLowerCase();
+  const v = vorschlaege(oft, sichtbar(), markt), t = document.getElementById('posten').value.trim(), w = zerlege(t || 'x').name.toLowerCase();
   const chip = x => h('button', { type: 'button', 'aria-label': `${x.name} auf die Liste`, onclick: async e => { e.currentTarget.disabled = true; if (await dazu(x.name) && t) { document.getElementById('posten').value = ''; } malOft(); } }, icon('plus'), x.name);
   if (t) { const l = v.alle.filter(x => !x.drauf && x.name.toLowerCase().includes(w)).slice(0, 8); return z.replaceChildren(l.length ? h('div', { class: 'vorrat' }, l.map(chip)) : ''); }
   const n = Math.max(4, 9 - v.faellig.length);
@@ -455,17 +465,17 @@ function malOft() {
 function alleArtikel() {
   const l = h('div', { class: 'rolle posten' }), feld = h('input', { id: 'artikelsuche', type: 'search', placeholder: 'Artikel suchen', 'aria-label': 'Artikel suchen', oninput: () => mal() });
   const mal = () => {
-    const w = feld.value.trim().toLowerCase(), a = vorschlaege(oft, sichtbar()).alle.filter(x => x.name.toLowerCase().includes(w));
-    l.replaceChildren(...REIHE.map(r => [r, a.filter(x => x.art === r)]).filter(([, x]) => x.length).map(([r, x]) => h('section', {}, h('h3', {}, r), x.map(y => h('div', { class: 'artikel' },
+    const w = feld.value.trim().toLowerCase(), a = vorschlaege(oft, sichtbar(), markt).alle.filter(x => x.name.toLowerCase().includes(w));
+    l.replaceChildren(...reihe(markt).map(r => [r, a.filter(x => x.art === r)]).filter(([, x]) => x.length).map(([r, x]) => h('section', {}, h('h3', {}, r), x.map(y => h('div', { class: 'artikel' },
       h('button', { type: 'button', class: 'haken', 'aria-pressed': String(y.drauf), onclick: async () => {
         if (!y.drauf) await dazu(y.name);
         else { const ids = sichtbar().filter(p => !p.erledigt && schluessel(p.name) === y.k), hand = ids.filter(p => !p.herkunft); if (hand.length < ids.length) return toast('Das kommt aus einem Rezept. Entfernen kannst du es auf der Liste.'); try { korb = await api('einkauf', 'DELETE', { ids: hand.map(p => p.id) }); malKorb(); } catch (e) { toast(e.message); } }
         mal(); malOft();
       } }, h('i', {}, icon('haken')), h('span', {}, h('b', {}, y.name), h('small', {}, rhythmus(y)))),
-      rund('zu', `${y.name} nicht mehr vorschlagen`, async () => { try { await api('oft', 'PUT', { name: y.name, versteckt: true }); await holeOft(); mal(); } catch (e) { toast(e.message); } }))))),
+      rund('zu', `${y.name} nicht mehr vorschlagen`, async () => { try { await api('oft', 'PUT', { name: y.name, versteckt: true, markt }); await holeOft(); mal(); } catch (e) { toast(e.message); } }))))),
       a.length ? '' : h('p', { class: 'leise' }, 'Dazu gibt es noch nichts.'));
   };
-  const d = dialog(h('h2', {}, 'Eure Artikel'), feld, l, h('button', { class: 'haupt', type: 'button', onclick: () => d.close() }, 'Fertig'));
+  const d = dialog(h('h2', {}, markt ? 'Eure dm-Artikel' : 'Eure Artikel'), feld, l, h('button', { class: 'haupt', type: 'button', onclick: () => d.close() }, 'Fertig'));
   d.classList.add('hoch'); mal();
 }
 const sichtbar = () => korb.map(p => ({ ...p, erledigt: haken.get(p.id) ?? !!p.erledigt }));
@@ -485,13 +495,15 @@ async function holeKorb() {
 let korbBild = '';
 function malKorb() {
   const z = document.getElementById('korb'); if (!z) return;
-  const b = buendle(sichtbar()), neu = JSON.stringify(b);
+  malMaerkte();
+  const b = buendle(sichtbar().filter(p => (p.markt || '') === markt)), neu = JSON.stringify(b);
   if (neu === korbBild && z.childElementCount) return; korbBild = neu; malOft();
   const offen = b.filter(x => !x.erledigt), fertig = b.filter(x => x.erledigt);
   const zeile = x => h('li', {}, h('button', { type: 'button', class: 'haken gross', 'aria-pressed': String(x.erledigt), onclick: () => { x.ids.forEach(i => haken.set(i, !x.erledigt)); malKorb(); holeKorb(); } }, h('i', {}, icon('haken')), h('span', {}, h('b', {}, x.name), x.aus.length > 0 && h('small', {}, x.aus.join(', '))), h('em', {}, x.menge)),
+    !x.erledigt && !markt && istDrogerie(x.name) && h('button', { type: 'button', class: 'zudm', 'aria-label': `${x.name} zu dm verschieben`, onclick: () => verschiebe(x) }, 'zu dm'),
     !x.erledigt && rund('zu', `${x.name} entfernen`, () => weg(x.ids)));
-  if (!b.length) return z.replaceChildren(h('div', { class: 'leer' }, h('h2', {}, 'Alles da'), h('p', { class: 'leise' }, 'Übernimm die Zutaten aus dem Wochenplan oder tippe oben etwas ein. Alle im Haushalt sehen dieselbe Liste.')));
-  z.replaceChildren(...REIHE.map(a => [a, offen.filter(x => x.art === a)]).filter(([, l]) => l.length).map(([a, l]) => h('section', {}, h('h2', {}, a), h('ul', {}, l.map(zeile)))),
+  if (!b.length) return z.replaceChildren(h('div', { class: 'leer' }, h('h2', {}, 'Alles da'), h('p', { class: 'leise' }, markt ? 'Was fehlt aus der Drogerie? Tippe oben etwas ein oder wähle einen Vorschlag.' : 'Übernimm die Zutaten aus dem Wochenplan oder tippe oben etwas ein. Alle im Haushalt sehen dieselbe Liste.')));
+  z.replaceChildren(...reihe(markt).map(a => [a, offen.filter(x => x.art === a)]).filter(([, l]) => l.length).map(([a, l]) => h('section', {}, h('h2', {}, a), h('ul', {}, l.map(zeile)))),
     !offen.length ? h('p', { class: 'fertig' }, 'Alles im Wagen') : '',
     fertig.length ? h('section', { class: 'erledigt' }, h('div', { class: 'reihe' }, h('h2', {}, 'Erledigt'), h('button', { class: 'text', type: 'button', onclick: () => weg(fertig.flatMap(x => x.ids)) }, 'Entfernen')), h('ul', {}, fertig.map(zeile))) : '');
 }
