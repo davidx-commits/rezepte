@@ -149,3 +149,5 @@ code{background:var(--flaeche);padding:3px 8px;border-radius:8px;overflow-wrap:a
 .maerkte [aria-pressed=true] span{background:var(--akzent);color:var(--aufakzent)}
 .korb li .zudm{flex:none;padding:0 13px;min-height:44px;font-size:14px;margin-left:10px}
 .kopf{min-height:calc(90px + env(safe-area-inset-top))}
+#oft .klapp{padding:0}.klapp button{width:100%;background:none;padding:0 6px 0 0;border-radius:10px;display:flex;align-items:center;justify-content:space-between;color:inherit;font-weight:500;text-align:left}
+.klapp svg{width:20px;transition:transform .2s}.klapp [aria-expanded=true] svg{transform:rotate(90deg)}

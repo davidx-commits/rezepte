@@ -3,7 +3,8 @@ import { rechne } from './menge.js';
 import { ausDatei, ladeBild, lies, male, standbilder, ton } from './medien.js';
 
 const app = document.getElementById('app');
-let ich = null, kategorien = [], rezepte = [], suche = '', filter = 'Alle', entwurf = null, sperre = null, listeY = 0, plan = [], versatz = 0, herkunft = '', korb = [], haken = new Map(), kuhr, oft = [], markt = '';
+let ich = null, kategorien = [], rezepte = [], suche = '', filter = 'Alle', entwurf = null, sperre = null, listeY = 0, plan = [], versatz = 0, herkunft = '', korb = [], haken = new Map(), kuhr, oft = [], markt = '', oftAuf = false;
+try { oftAuf = localStorage.getItem('oftAuf') === '1'; } catch { }
 try { markt = localStorage.getItem('markt') === 'dm' ? 'dm' : ''; } catch { }
 
 /* ---------- Helfer ---------- */
@@ -460,7 +461,7 @@ function malOft() {
   const n = Math.max(4, 9 - v.faellig.length);
   z.replaceChildren(
     v.faellig.length ? h('section', {}, h('h2', {}, 'Wieder fällig?'), h('div', { class: 'vorrat faellig' }, v.faellig.slice(0, 8).map(chip))) : '',
-    h('section', {}, h('h2', {}, 'Oft gekauft'), h('div', { class: 'vorrat' }, v.oft.slice(0, n).map(chip), h('button', { type: 'button', class: 'alle', onclick: alleArtikel }, 'Alle ansehen'))));
+    h('section', {}, h('h2', { class: 'klapp' }, h('button', { type: 'button', id: 'klapp', 'aria-expanded': String(oftAuf), onclick: () => { oftAuf = !oftAuf; try { localStorage.setItem('oftAuf', oftAuf ? '1' : '0'); } catch { } malOft(); document.getElementById('klapp')?.focus({ preventScroll: true }); } }, 'Oft gekauft', icon('vor'))), oftAuf && h('div', { class: 'vorrat' }, v.oft.slice(0, n).map(chip), h('button', { type: 'button', class: 'alle', onclick: alleArtikel }, 'Alle ansehen'))));
 }
 function alleArtikel() {
   const l = h('div', { class: 'rolle posten' }), feld = h('input', { id: 'artikelsuche', type: 'search', placeholder: 'Artikel suchen', 'aria-label': 'Artikel suchen', oninput: () => mal() });
